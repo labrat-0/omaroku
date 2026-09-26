@@ -42,6 +42,7 @@ Item {
 
   Text {
     id: laptop
+    textFormat: Text.PlainText
     anchors.left: parent.left
     anchors.verticalCenter: parent.verticalCenter
     text: "󰌢"

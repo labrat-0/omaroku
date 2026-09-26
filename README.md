@@ -100,6 +100,13 @@ bin/omaroku sync <ms>|+<ms>|-<ms>     bin/omaroku synctest
 bin/omaroku screen off|on|toggle      bin/omaroku remote VolumeUp|VolumeDown|VolumeMute
 ```
 
+### Settings
+
+Kept in `~/.local/state/omaroku/prefs.json`: `sound`, `camera`, `corner`,
+per-TV `sync`, optional `encoder` (`auto`, `vaapi`, `nvenc`, `x264`) and
+`camera_device` (default `/dev/video0`). The extended display mode is a
+plugin setting in `shell.json` (`extendMode`, default `1920x1080@60`).
+
 ### Laptop screen off
 
 This darkens the laptop panel through its backlight (`brightnessctl`) instead
@@ -111,10 +118,11 @@ watchdog if the cast process dies; the brightness keys work at any time.
 
 ### Audio sync
 
-TVs add their own delay to the picture. Press the sync test button (flash and
-beep once a second on the TV) and nudge **Sound later** or **Sound earlier**
-until the beep lands on the flash. The value is saved and applied to every
-cast. The sound path never carries pure digital silence, so the TV's amplifier
+TVs add their own delay to the picture, and every model is different. Press
+the sync test button (flash and beep once a second on the TV) and nudge
+**Sound later** or **Sound earlier** until the beep lands on the flash. The
+value is saved **per TV** (by the name it advertises) and applied whenever you
+cast to that TV again. The sound path never carries pure digital silence, so the TV's amplifier
 does not power down between sounds.
 
 ## Security
@@ -152,6 +160,30 @@ bin/controls/*.py     TV remotes (roku.py: ECP volume and power)
 hypr/omaroku.lua      Hyprland window and workspace rules
 assets/sync-test.mp4  flash and beep clip for audio sync
 ```
+
+## Adding a TV type
+
+Everything TV-specific sits behind two small interfaces, so a new kind of TV
+is a new file, not a change to the panel or the helper.
+
+**Transports** live in `bin/backends/<name>.py` (executable):
+
+- `discover` prints a JSON list of `{"id": "<name>:<target>", "backend":
+  "<name>", "name": "...", "ip": "..."}`. The panel lists every entry from
+  every backend.
+- `cast --ip <target> --output <hyprland-output> --name <tv name>` runs until
+  stopped (SIGTERM), writing progress to `$XDG_RUNTIME_DIR/omaroku/state.json`
+  (`state`: `connecting`, `streaming`, `error`, `idle`; `message`; `pid`). It
+  reads `OMAROKU_ENCODER`, `OMAROKU_AUDIO` (the audio source to capture),
+  `OMAROKU_TV_KEY` and `OMAROKU_RENDER_NODE` from the environment.
+
+**Remotes** live in `bin/controls/<name>.py`:
+
+- `probe <ip>` exits 0 when this TV speaks the protocol.
+- `key <ip> <key>` presses `VolumeUp`, `VolumeDown`, `VolumeMute`, and so on.
+
+The helper tries each remote's `probe` when a cast starts and shows the
+volume row only when one answers.
 
 ## License
 

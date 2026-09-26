@@ -16,7 +16,7 @@
 #   omaroku sound tv|laptop|both       where sound plays (live)
 #   omaroku camera on|off|toggle       camera picture-in-picture, any time
 #   omaroku corner br|bl               which bottom corner the camera sits in
-#   omaroku sync <ms>|+<ms>|-<ms>       audio delay vs picture; + = sound later (live)
+#   omaroku sync <ms>|+<ms>|-<ms>       audio delay for the current TV; + = sound later (live)
 #   omaroku synctest                   10 s flash + beep on the cast screen, to tune sync
 #   omaroku screen off|on|toggle       laptop screen dark while casting (backlight)
 #   omaroku remote <key>               TV remote key: VolumeUp, VolumeDown, VolumeMute, ...
@@ -29,7 +29,7 @@ HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 BACKENDS="$HERE/backends"
 CONTROLS="$HERE/controls"
 OUTPUT="TVCAST"
-MODE="${TV_CAST_MODE:-1920x1080@60}"
+MODE="${OMAROKU_MODE:-1920x1080@60}"
 TAG="omaroku miracast"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/omaroku"
 STATE="$STATE_DIR/state.json"
@@ -46,21 +46,16 @@ try: print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))
 except Exception: print(sys.argv[3])" "$1" "$2" "${3:-}"
 }
 pref() { json_get "$PREFS" "$1" "$2"; }
-set_pref() {
-  python3 -c "import json,sys
+set_pref() { # atomic, so a status read never sees a half-written file
+  python3 -c "import json,os,sys
 p=sys.argv[1]
 try: d=json.load(open(p))
 except Exception: d={}
 d[sys.argv[2]]=sys.argv[3]
-json.dump(d, open(p,'w'))" "$PREFS" "$1" "$2"
+t=p+'.tmp'
+json.dump(d, open(t,'w')); os.replace(t, p)" "$PREFS" "$1" "$2"
 }
 
-installed() {
-  local c
-  for c in gpu-screen-recorder wf-recorder ffmpeg avahi-browse mpv pactl python3; do
-    command -v "$c" >/dev/null || return 1
-  done
-}
 extended() { hyprctl monitors -j 2>/dev/null | grep -q "\"name\": \"${OUTPUT}\""; }
 laptop_output() {
   hyprctl monitors -j 2>/dev/null | python3 -c "
@@ -77,10 +72,12 @@ cast_pid() {
 # ------------------------------------------------------------------ encoder
 # One tiny test encode per candidate; the first that works wins. Cached,
 # since drivers only change on updates (`omaroku encoder --probe` to redo).
+render_node() { ls /dev/dri/renderD* 2>/dev/null | head -1; }
 probe_encoder() {
   local t="ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=s=640x360:r=30 -frames:v 5"
-  if [ -e /dev/dri/renderD128 ] &&
-     $t -vaapi_device /dev/dri/renderD128 -vf format=nv12,hwupload -c:v h264_vaapi -f null - 2>/dev/null; then
+  local node; node=$(render_node)
+  if [ -n "$node" ] &&
+     $t -vaapi_device "$node" -vf format=nv12,hwupload -c:v h264_vaapi -f null - 2>/dev/null; then
     echo vaapi
   elif $t -c:v h264_nvenc -f null - 2>/dev/null; then
     echo nvenc
@@ -158,7 +155,8 @@ camera_stop() { pkill -f "^mpv .*--wayland-app-id=omaroku-cam" 2>/dev/null; true
 camera_apply() {
   camera_stop
   camera_on || return 0
-  [ -e /dev/video0 ] || return 0
+  local dev; dev=$(pref camera_device /dev/video0)
+  [ -e "$dev" ] || return 0
   local corner; corner=$(pref corner br)
   local class="omaroku-cam-$corner"
   extended && class="$class-ext"
@@ -167,7 +165,7 @@ camera_apply() {
     --no-input-default-bindings --no-config \
     --demuxer-lavf-format=video4linux2 \
     --demuxer-lavf-o=input_format=mjpeg,video_size=640x360,framerate=30 \
-    av://v4l2:/dev/video0 >/dev/null 2>&1
+    "av://v4l2:$dev" >/dev/null 2>&1
 }
 
 # ------------------------------------------------------------ laptop screen
@@ -251,7 +249,11 @@ dnd_restore() {
 }
 
 # -------------------------------------------------------------------- cast
-remove_output() { extended && hyprctl output remove "$OUTPUT" >/dev/null; true; }
+remove_output() {
+  extended && hyprctl output remove "$OUTPUT" >/dev/null
+  rm -f "$STATE_DIR/extended"
+  true
+}
 
 stop_cast() {
   local pid; pid=$(cast_pid)
@@ -284,20 +286,15 @@ start_cast() { # <sink-id> <output> <name>
   camera_on && camera_apply
   echo "$(remote_for "$target")" >"$STATE_DIR/remote"
   echo "$target" >"$STATE_DIR/target"
-  TV_CAST_ENCODER="$(encoder)" TV_CAST_AUDIO="${CAST_SINK}.monitor" \
+  printf '%s' "$name" >"$STATE_DIR/tvkey"
+  OMAROKU_ENCODER="$(encoder)" OMAROKU_AUDIO="${CAST_SINK}.monitor" \
+    OMAROKU_TV_KEY="$name" OMAROKU_RENDER_NODE="$(render_node)" \
     setsid -f "$BACKENDS/$backend.py" cast --ip "$target" --output "$output" --name "$name" >>"$LOG" 2>&1
 }
 
 case "${1:-status}" in
   status)
-    b() { "$@" && echo true || echo false; }
-    s='{}'
-    [ -s "$STATE" ] && s=$(cat "$STATE")
-    alive=false; [ -n "$(cast_pid)" ] && alive=true
-    printf '{"installed":%s,"alive":%s,"extended":%s,"firewall":%s,"encoder":"%s","remote":"%s","sound":"%s","sync":%s,"screenOff":%s,"camera":"%s","corner":"%s","hasCamera":%s,"cast":%s}\n' \
-      "$(b installed)" "$alive" "$(b extended)" "$(b firewall_ok)" "$(cat "$STATE_DIR/encoder" 2>/dev/null)" \
-      "$([ "$alive" = true ] && cat "$STATE_DIR/remote" 2>/dev/null)" \
-      "$(pref sound tv)" "$(pref av_offset 0)" "$(b screen_dark)" "$(pref camera off)" "$(pref corner br)" "$(b test -e /dev/video0)" "$s"
+    exec python3 "$HERE/state.py" status
     ;;
   discover)
     encoder >/dev/null  # warm the cache off the cast path
@@ -323,6 +320,7 @@ print(json.dumps(out))" | tee "$SINKS"
       hyprctl output create headless "$OUTPUT" >/dev/null
       hyprctl eval "hl.monitor({ output = \"${OUTPUT}\", mode = \"${MODE}\", position = \"auto-right\", scale = 1 })" >/dev/null
     fi
+    : >"$STATE_DIR/extended"   # lets status skip asking Hyprland
     # The TV shows workspace 9; pull it over even if it already had windows.
     hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"9\", monitor = \"${OUTPUT}\" }))" >/dev/null
     start_cast "$2" "$OUTPUT" "${3:-$2}"
@@ -358,15 +356,9 @@ print(json.dumps(out))" | tee "$SINKS"
     true
     ;;
   sync)
-    cur=$(pref av_offset 0)
-    case "${2:-}" in
-      +*|-*) new=$(( cur + ${2} )) ;;
-      ''|*[!0-9]*) echo "usage: omaroku sync <ms>|+<ms>|-<ms>" >&2; exit 2 ;;
-      *) new=$2 ;;
-    esac
-    [ "$new" -gt 1000 ] && new=1000; [ "$new" -lt -1000 ] && new=-1000
-    set_pref av_offset "$new"
-    echo "$new"
+    tv=$(cat "$STATE_DIR/tvkey" 2>/dev/null)
+    [ -n "$tv" ] || { echo "cast to a TV first; sync is saved per TV" >&2; exit 1; }
+    python3 "$HERE/state.py" sync "$tv" "${2:-}"
     ;;
   synctest)
     # Plays on the screen being cast, sound to wherever casting sends it.

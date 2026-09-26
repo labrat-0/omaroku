@@ -227,7 +227,7 @@ def encoder_args(kind, size):
         filt = f"scale_vaapi=w={fw}:h={fh}:format=nv12"
         if (fw, fh) != (1920, 1080):
             filt += ",pad_vaapi=w=1920:h=1080:x=(ow-iw)/2:y=(oh-ih)/2"
-        return ["-c", "h264_vaapi", "-d", "/dev/dri/renderD128", "-F", filt,
+        return ["-c", "h264_vaapi", "-d", os.environ.get("OMAROKU_RENDER_NODE") or "/dev/dri/renderD128", "-F", filt,
                 "-p", "profile=high", "-p", "level=4.1", "-p", "async_depth=1",
                 "-p", "rc_mode=VBR", "-p", "b=8M", "-p", "maxrate=12M"] + gop
     cpu_filter = ["-x", "yuv420p", "-F",
@@ -245,10 +245,12 @@ PREFS = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.loc
 
 
 def read_offset_ms():
+    """Audio sync for the TV being cast to (saved per TV name)."""
+    tv = os.environ.get("OMAROKU_TV_KEY", "")
     try:
         with open(PREFS) as f:
-            return int(json.load(f).get("av_offset", 0))
-    except (OSError, ValueError, TypeError):
+            return int((json.load(f).get("sync") or {}).get(tv, 0))
+    except (OSError, ValueError, TypeError, AttributeError):
         return 0
 
 
@@ -307,8 +309,8 @@ class Streamer:
         self.last = time.monotonic()
 
     def start(self):
-        kind = os.environ.get("TV_CAST_ENCODER", "x264")
-        audio = os.environ.get("TV_CAST_AUDIO", "")
+        kind = os.environ.get("OMAROKU_ENCODER", "x264")
+        audio = os.environ.get("OMAROKU_AUDIO", "")
         if self.output in kms_outputs():
             # Real screens: gpu-screen-recorder reads the display directly and
             # holds a steady 30 fps. wlr-screencopy (wf-recorder) manages only
@@ -338,6 +340,7 @@ class Streamer:
             "-max_interleave_delta", "0", "-flush_packets", "1",
             "-f", "mpegts", "pipe:1",
         ]
+        log(f"audio sync {self.offset_ms:+d} ms for {os.environ.get('OMAROKU_TV_KEY') or 'this TV'}")
         logf = open(LOG, "ab")
         log("capture: " + " ".join(rec))
         r = subprocess.Popen(rec, stdout=subprocess.PIPE, stderr=logf)
@@ -381,15 +384,17 @@ class Streamer:
             ts = shift_ts(ts, {delayed: ticks})
             release = max(now + abs(self.offset_ms) / 1000, self.last_release)
             self.last_release = release
-        passthru = bytearray()
-        for i in range(0, len(ts), 188):
-            pkt = ts[i:i + 188]
-            pid = ((pkt[1] & 0x1F) << 8) | pkt[2]
-            if delayed is not None and pid == delayed:
-                self.delayq.append((release, pkt))
-            else:
-                passthru += pkt
-        self.out += passthru
+        if delayed is None:
+            self.out += ts                                   # common case: no per-packet work
+        else:
+            passthru = bytearray()
+            for i in range(0, len(ts), 188):
+                pkt = ts[i:i + 188]
+                if (((pkt[1] & 0x1F) << 8) | pkt[2]) == delayed:
+                    self.delayq.append((release, pkt))
+                else:
+                    passthru += pkt
+            self.out += passthru
         self.release_due(now)
         return True
 

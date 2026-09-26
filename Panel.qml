@@ -14,6 +14,8 @@ Panel {
   // The host strips __sourceDir from third-party manifests, so find the
   // helper relative to this file instead.
   readonly property string helper: String(Qt.resolvedUrl("bin/omaroku")).replace(/^file:\/\//, "")
+  // Polled for status: one small Python process, no shell in between.
+  readonly property string stateTool: String(Qt.resolvedUrl("bin/state.py")).replace(/^file:\/\//, "")
   readonly property int refreshIntervalSec: Math.max(2, Number(setting("refreshIntervalSec", 5)))
 
   property bool installed: true
@@ -32,6 +34,7 @@ Panel {
   property string remote: ""
   property string sound: "tv"
   property int sync: 0
+  property string tv: ""
   property bool screenOff: false
   property string camera: "off"
   property string corner: "br"
@@ -86,7 +89,7 @@ Panel {
       if (sync !== 0) syncBtns.push({ key: "syncreset", glyph: "󰑙", tip: "Reset" })
       out.push({ section: "LIVE", key: "", glyph: "󱑆",
                  title: "Sync " + (sync === 0 ? "0 ms" : (sync > 0 ? "+" + sync + " ms" : sync + " ms")),
-                 subtitle: "Test, then nudge  ([ / ])",
+                 subtitle: "For " + (tv !== "" ? tv : "this TV") + ": test, then nudge  ([ / ])",
                  buttons: syncBtns })
     } else {
       if (castState === "error" && castTarget !== "")
@@ -143,7 +146,7 @@ Panel {
   }
 
   function runHelper(args) {
-    Quickshell.execDetached(["env", "TV_CAST_MODE=" + extendModeSetting, helper].concat(args))
+    Quickshell.execDetached(["env", "OMAROKU_MODE=" + extendModeSetting, helper].concat(args))
     statusDelay.restart()
   }
 
@@ -249,7 +252,7 @@ Panel {
 
   Process {
     id: statusProc
-    command: [root.helper, "status"]
+    command: [root.stateTool, "status"]
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(exitCode) {
       try {
@@ -267,6 +270,7 @@ Panel {
         root.remote = String(s.remote || "")
         root.sound = String(s.sound || "tv")
         root.sync = Number(s.sync || 0)
+        root.tv = String(s.tv || "")
         root.screenOff = s.screenOff === true
         root.camera = String(s.camera || "off") === "on" ? "on" : "off"
         root.corner = String(s.corner || "br")
@@ -294,7 +298,7 @@ Panel {
   }
 
   Timer {
-    interval: root.refreshIntervalSec * 1000
+    interval: (root.alive || root.opened) ? root.refreshIntervalSec * 1000 : 30000
     running: true
     repeat: true
     triggeredOnStart: true
@@ -421,6 +425,7 @@ Panel {
               border.width: 1
               border.color: Qt.rgba(root.brand.r, root.brand.g, root.brand.b, modelData.hot ? 0.9 : 0.4)
               Text {
+                textFormat: Text.PlainText
                 id: chipText
                 anchors.centerIn: parent
                 text: modelData.text
@@ -433,6 +438,8 @@ Panel {
         }
 
         Text {
+
+          textFormat: Text.PlainText
           visible: root.actionStatus !== ""
           width: parent.width
           text: root.actionStatus
@@ -533,6 +540,8 @@ Panel {
       spacing: Style.space(10)
 
       Text {
+
+        textFormat: Text.PlainText
         text: actionRow.action ? String(actionRow.action.glyph || "") : ""
         color: actionRow.toned ? actionRow.tone : root.foreground
         font.family: root.fontFamily
@@ -545,6 +554,8 @@ Panel {
         spacing: Style.space(1)
 
         Text {
+
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: actionRow.action ? String(actionRow.action.title || "") : ""
           color: actionRow.toned ? actionRow.tone : root.foreground
@@ -555,6 +566,8 @@ Panel {
         }
 
         Text {
+
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           visible: text !== ""
           text: actionRow.blocked ? "Install wf-recorder first" : (actionRow.action ? String(actionRow.action.subtitle || "") : "")
@@ -581,6 +594,8 @@ Panel {
           border.color: current ? Color.accent : Qt.darker(root.foreground, 2.2)
 
           Text {
+
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: String(inlineButton.modelData.glyph || "")
             color: inlineButton.current ? Color.accent : root.foreground
