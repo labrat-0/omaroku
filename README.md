@@ -1,0 +1,144 @@
+# OmaRoku
+
+Cast your Omarchy desktop to a Roku TV, or any TV that accepts Miracast from a
+PC, straight from the bar. No extra app window and no screen picker.
+
+- **Mirror** the laptop screen, or **extend** onto the TV as a second display
+  (workspace 9)
+- **Sound** on the TV only, the laptop only, or both
+- **TV volume and mute** from the panel (Roku, over the local network)
+- **Audio sync** control with a built-in flash-and-beep test
+- **Camera overlay**: your webcam pinned in a bottom corner, for casts or
+  screen recordings, with or without a TV
+- Notifications are silenced while casting and restored afterwards
+
+> Private work in progress. Plugins run as unsandboxed code on your machine;
+> read the source before installing.
+
+## How it works
+
+The plugin speaks Miracast over the home network (MS-MICE) directly:
+
+1. It finds TVs advertising `_display._tcp` with Avahi.
+2. It asks the TV to connect back (TCP 7250 out, then the TV connects to us on
+   TCP 7236) and runs the Wi-Fi Display RTSP handshake as the source.
+3. On play it captures the screen, encodes H.264 1080p30 with AAC audio,
+   remuxes to the Wi-Fi Display stream layout and sends paced RTP over UDP.
+
+Capture uses `gpu-screen-recorder` for real displays (smooth 30 fps) and
+`wf-recorder` for the virtual extend display. The encoder is picked
+automatically: VA-API (Intel, AMD), then NVENC (NVIDIA), then software x264.
+
+## Requirements
+
+```
+omarchy pkg add gpu-screen-recorder wf-recorder ffmpeg avahi mpv python
+```
+
+Optional, for GPU encoding on Intel: `intel-media-driver`.
+
+On the TV (Roku): **Settings → System → Screen mirroring** set to *Prompt*,
+and **Settings → System → Advanced system settings → Control by mobile apps**
+enabled for the volume buttons.
+
+## Install
+
+```
+git clone <this repo> ~/repos/omaroku
+ln -s ~/repos/omaroku ~/.config/omarchy/plugins/io.github.labrat-0.omaroku
+omarchy-shell shell rescanPlugins
+omarchy plugin enable io.github.labrat-0.omaroku
+```
+
+Then add the window and workspace rules to Hyprland:
+
+```
+cp ~/repos/omaroku/hypr/omaroku.lua ~/.config/hypr/omaroku.lua
+echo 'require("hypr.omaroku")' >> ~/.config/hypr/hyprland.lua
+```
+
+If you use ufw, the first cast to each TV asks for your password once to
+allow that TV's address (and only that address) to reach TCP 7236.
+
+## Remove
+
+```
+~/repos/omaroku/bin/omaroku stop
+omarchy plugin disable io.github.labrat-0.omaroku
+rm ~/.config/omarchy/plugins/io.github.labrat-0.omaroku
+rm ~/.config/hypr/omaroku.lua   # and delete the require line from hyprland.lua
+rm -rf ~/.local/state/omaroku ~/.cache/omaroku.log
+```
+
+Firewall rules the plugin added carry the comment `omaroku miracast`
+(`sudo ufw status numbered` to find and delete them).
+
+## Use
+
+Open **OmaRoku** in the bar, pick mirror or extend, then pick a TV.
+
+| Key | Action |
+|---|---|
+| `m` / `e` | Mirror / extend mode |
+| `a` | Cycle sound: TV only, laptop only, both |
+| `c` | Camera on or off |
+| `+` / `-` | TV volume |
+| `[` / `]` | Sound earlier / later (50 ms) |
+| `s` | Stop casting |
+| ↑ ↓ ← → Enter | Move between rows and inline buttons |
+
+Everything is also available from the command line:
+
+```
+bin/omaroku status | discover | mirror <id> | extend <id> | stop
+bin/omaroku sound tv|laptop|both
+bin/omaroku camera on|off|toggle      bin/omaroku corner br|bl
+bin/omaroku sync <ms>|+<ms>|-<ms>     bin/omaroku synctest
+bin/omaroku remote VolumeUp|VolumeDown|VolumeMute
+```
+
+### Audio sync
+
+TVs add their own delay to the picture. Press the sync test button (flash and
+beep once a second on the TV) and nudge **Sound later** or **Sound earlier**
+until the beep lands on the flash. The value is saved and applied to every
+cast. The sound path never carries pure digital silence, so the TV's amplifier
+does not power down between sounds.
+
+## Security
+
+- Discovery and casting stay on the local network. Casting to a non-private
+  address is refused.
+- The sender listens only on the address that reaches the TV, only while a
+  cast is connecting, and accepts the connection only from the chosen TV.
+- With ufw, only the TV's own address is allowed to TCP 7236.
+- Logs and settings are owner-only (`umask 077`).
+- **The stream is not encrypted.** Miracast's only protection is HDCP, which
+  needs licensed keys. Anyone who can capture traffic on your Wi-Fi could
+  record it. Use a network you trust.
+- Roku volume control uses Roku's own unauthenticated local API (ECP).
+
+## Known limits
+
+- Roku accepts at most 1080p at 30 fps from a PC.
+- Extend mode is choppy (about 8 fps) on Hyprland 0.56: every Wayland
+  screen-copy path is capped there, and the virtual display cannot be captured
+  directly. An HDMI dummy plug gives extend a real display to capture.
+- Mirror mode shows the camera overlay on the laptop too, since the TV shows
+  exactly the laptop screen.
+
+## Layout
+
+```
+manifest.json         plugin manifest
+Panel.qml             bar icon and panel
+bin/omaroku           helper: process lifetime, audio, camera, firewall, prefs
+bin/backends/*.py     transports (miracast.py: discovery + sender)
+bin/controls/*.py     TV remotes (roku.py: ECP volume and power)
+hypr/omaroku.lua      Hyprland window and workspace rules
+assets/sync-test.mp4  flash and beep clip for audio sync
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

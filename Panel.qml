@@ -1,0 +1,508 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Ui
+
+Panel {
+  id: root
+  moduleName: "io.github.labrat-0.omaroku"
+  ipcTarget: "io.github.labrat-0.omaroku"
+  manageIpc: false
+
+  // The host strips __sourceDir from third-party manifests, so find the
+  // helper relative to this file instead.
+  readonly property string helper: String(Qt.resolvedUrl("bin/omaroku")).replace(/^file:\/\//, "")
+  readonly property int refreshIntervalSec: Math.max(2, Number(setting("refreshIntervalSec", 5)))
+
+  property bool installed: true
+  property bool alive: false
+  property string castState: "idle"
+  property string castMessage: ""
+  property string castName: ""
+  property bool extended: false
+  property bool firewallOk: true
+  property var sinks: []
+  property bool discovering: false
+  property bool extendMode: false
+  property string actionStatus: ""
+  property string encoder: ""
+  property string remote: ""
+  property string sound: "tv"
+  property int sync: 0
+  property string camera: "off"
+  property string corner: "br"
+  property bool hasCamera: false
+
+  readonly property var soundLabels: ({ tv: "TV only", laptop: "Laptop only", both: "TV and laptop" })
+  readonly property var soundNext: ({ tv: "laptop", laptop: "both", both: "tv" })
+  readonly property var cornerLabels: ({ br: "bottom right", bl: "bottom left" })
+  readonly property var encoderLabels: ({ vaapi: "GPU (VA-API)", nvenc: "GPU (NVENC)", x264: "CPU (x264)" })
+
+  readonly property bool casting: alive && castState === "streaming"
+  readonly property bool connecting: alive && castState === "connecting"
+
+  property int cursorIndex: 0
+  property int buttonIndex: -1   // -1: the row itself; >= 0: one of its inline buttons
+  property bool cursorActive: false
+
+  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Color.accent) : "transparent"
+  readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Color.accent) : "transparent"
+  readonly property color barIconColor: casting
+    ? Color.accent
+    : (connecting ? barForeground : Qt.darker(barForeground, 1.55))
+
+  readonly property string statusText: {
+    if (!installed) return "Needs wf-recorder, ffmpeg and avahi"
+    if (casting) return (extended ? "Extending to " : "Mirroring to ") + castName
+    if (connecting) return castMessage !== "" ? castMessage + "…" : "Connecting…"
+    if (castState === "error" && castMessage !== "") return castMessage
+    return "Not casting"
+  }
+
+  // Each entry drives one row in the panel and one stop on the keyboard cursor.
+  readonly property var actions: {
+    var out = []
+    if (alive) {
+      out.push({ key: "stop", glyph: "󰓛", title: "Stop casting",
+                 subtitle: extended ? "Disconnect and remove the extra display" : "Disconnect from " + castName })
+      if (remote !== "")
+        out.push({ key: "", glyph: "󰕾", title: "TV volume", subtitle: "Roku remote  (- / +)",
+                   buttons: [{ key: "voldown", glyph: "󰝞", tip: "Down" },
+                             { key: "mute", glyph: "󰝟", tip: "Mute" },
+                             { key: "volup", glyph: "󰝝", tip: "Up" }] })
+      var syncBtns = [{ key: "syncearlier", glyph: "󰒮", tip: "Sound earlier" },
+                      { key: "synctest", glyph: "󱑆", tip: "Flash + beep test" },
+                      { key: "synclater", glyph: "󰒭", tip: "Sound later" }]
+      if (sync !== 0) syncBtns.push({ key: "syncreset", glyph: "󰑙", tip: "Reset" })
+      out.push({ key: "", glyph: "󱑆",
+                 title: "Sync " + (sync === 0 ? "0 ms" : (sync > 0 ? "+" + sync + " ms" : sync + " ms")),
+                 subtitle: "Test, then nudge  ([ / ])",
+                 buttons: syncBtns })
+    } else {
+      out.push({ key: "mode", glyph: extendMode ? "󰍺" : "󰍹",
+                 title: extendMode ? "Mode: extend" : "Mode: mirror",
+                 subtitle: extendMode ? "TV becomes a second display to the right" : "TV shows this screen" })
+      for (var i = 0; i < sinks.length; i++)
+        out.push({ key: "cast", sink: sinks[i], glyph: "󰄘", title: sinks[i].name,
+                   subtitle: (extendMode ? "Extend to " : "Mirror to ") + sinks[i].ip })
+      out.push({ key: "refresh", glyph: "󰑐",
+                 title: discovering ? "Looking for TVs…" : (sinks.length ? "Look again" : "No TVs found, look again"),
+                 subtitle: "TVs on your Wi-Fi that allow screen mirroring" })
+    }
+    out.push({ key: "sound", glyph: sound === "laptop" ? "󰓃" : "󰕾",
+               title: "Sound: " + (soundLabels[sound] || sound),
+               subtitle: sound === "tv" ? "Volume keys set the TV level" : (sound === "both" ? "The laptop plays ahead of the TV" : "The TV stays silent") })
+    if (hasCamera) {
+      out.push({ key: "camera", glyph: camera === "on" ? "󰄀" : "󰗟",
+                 title: camera === "on" ? "Hide camera" : "Show camera",
+                 subtitle: camera === "on" ? "On, " + (cornerLabels[corner] || corner)
+                                           : "Webcam in a corner, for casts and recordings",
+                 buttons: camera === "on" ? [{ key: "corner", glyph: corner === "br" ? "󰁍" : "󰁔",
+                                               tip: "Move " + (corner === "br" ? "left" : "right") }] : [] })
+    }
+    if (!firewallOk)
+      out.push({ key: "firewall", glyph: "󰒃", title: "Open firewall for casting",
+                 subtitle: "One-time: lets the TV connect back (asks for password)" })
+    return out
+  }
+
+  readonly property var visibleActions: actions
+
+  function runHelper(args) {
+    Quickshell.execDetached(["env", "TV_CAST_MODE=" + extendModeSetting, helper].concat(args))
+    statusDelay.restart()
+  }
+
+  readonly property string extendModeSetting: String(setting("extendMode", "1920x1080@60"))
+
+  function refresh() {
+    if (!statusProc.running) statusProc.running = true
+  }
+
+  function discover() {
+    if (discoverProc.running) return
+    discovering = true
+    discoverProc.running = true
+  }
+
+  function castTo(sink) {
+    actionStatus = ""
+    castState = "connecting"
+    castMessage = "Connecting to " + sink.name
+    alive = true
+    runHelper([extendMode ? "extend" : "mirror", sink.id, sink.name])
+  }
+
+  function activate(key, action) {
+    if (key === "cast" && action) castTo(action.sink)
+    else if (key === "mode") extendMode = !extendMode
+    else if (key === "refresh") discover()
+    else if (key === "stop") { actionStatus = ""; runHelper(["stop"]) }
+    else if (key === "sound") { sound = soundNext[sound] || "tv"; runHelper(["sound", sound]) }
+    else if (key === "camera") { camera = camera === "on" ? "off" : "on"; runHelper(["camera", camera]) }
+    else if (key === "corner") { corner = corner === "br" ? "bl" : "br"; runHelper(["corner", corner]) }
+    else if (key === "synctest") { runHelper(["synctest"]); close() }
+    else if (key === "syncearlier") { sync -= 50; runHelper(["sync", "-50"]) }
+    else if (key === "synclater") { sync += 50; runHelper(["sync", "+50"]) }
+    else if (key === "syncreset") { sync = 0; runHelper(["sync", "0"]) }
+    else if (key === "volup") runHelper(["remote", "VolumeUp"])
+    else if (key === "voldown") runHelper(["remote", "VolumeDown"])
+    else if (key === "mute") runHelper(["remote", "VolumeMute"])
+    else if (key === "firewall") { actionStatus = "Waiting for the password prompt…"; runHelper(["firewall"]) }
+  }
+
+  function ensureCursor() {
+    if (cursorIndex >= visibleActions.length) cursorIndex = Math.max(0, visibleActions.length - 1)
+    if (cursorIndex < 0) cursorIndex = 0
+  }
+
+  function rowButtons(i) {
+    var a = visibleActions[i]
+    return a && a.buttons ? a.buttons : []
+  }
+
+  function moveCursor(dx, dy) {
+    cursorActive = true
+    if (dx !== 0) {
+      var n = rowButtons(cursorIndex).length
+      if (n === 0) return
+      var lo = visibleActions[cursorIndex].key !== "" ? -1 : 0
+      buttonIndex = Math.max(lo, Math.min(n - 1, buttonIndex + (dx > 0 ? 1 : -1)))
+      return
+    }
+    if (dy === 0) return
+    cursorIndex = Math.max(0, Math.min(visibleActions.length - 1, cursorIndex + (dy > 0 ? 1 : -1)))
+    var a = visibleActions[cursorIndex]
+    buttonIndex = a && a.key === "" && rowButtons(cursorIndex).length ? 0 : -1
+  }
+
+  function activateCursor() {
+    ensureCursor()
+    var action = visibleActions[cursorIndex]
+    if (!action) return
+    var b = rowButtons(cursorIndex)
+    if (buttonIndex >= 0 && buttonIndex < b.length) activate(b[buttonIndex].key, action)
+    else if (action.key !== "") activate(action.key, action)
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  onOpenedChanged: if (opened) {
+    cursorActive = false
+    cursorIndex = 0
+    buttonIndex = -1
+    actionStatus = ""
+    refresh()
+    if (!alive) discover()
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+  }
+  onVisibleActionsChanged: ensureCursor()
+
+  IpcHandler {
+    target: root.ipcTarget
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function discover(): string { root.discover(); return "ok" }
+    function camera(): string { root.activate("camera"); return root.camera }
+    function stop(): string { root.activate("stop"); return "ok" }
+    function status(): string { return root.statusText }
+  }
+
+  Process {
+    id: statusProc
+    command: [root.helper, "status"]
+    stdout: StdioCollector { id: statusOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      try {
+        var s = JSON.parse(String(statusOut.text || "").trim())
+        var c = s.cast || {}
+        root.installed = s.installed === true
+        root.alive = s.alive === true
+        root.extended = s.extended === true
+        root.firewallOk = s.firewall === true
+        root.castState = String(c.state || "idle")
+        root.castMessage = String(c.message || "")
+        root.castName = String(c.name || c.target || "")
+        root.encoder = String(s.encoder || "")
+        root.remote = String(s.remote || "")
+        root.sound = String(s.sound || "tv")
+        root.sync = Number(s.sync || 0)
+        root.camera = String(s.camera || "off") === "on" ? "on" : "off"
+        root.corner = String(s.corner || "br")
+        root.hasCamera = s.hasCamera === true
+      } catch (e) {}
+    }
+  }
+
+  Process {
+    id: discoverProc
+    command: [root.helper, "discover"]
+    stdout: StdioCollector { id: discoverOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      root.discovering = false
+      try { root.sinks = JSON.parse(String(discoverOut.text || "[]").trim()) } catch (e) {}
+    }
+  }
+
+  // Give hyprctl and the app a moment before re-reading state.
+  Timer {
+    id: statusDelay
+    interval: 1200
+    repeat: false
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: root.refreshIntervalSec * 1000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: "󰄘"
+    foreground: root.barIconColor
+    slotSize: Style.bar.statusSlot
+    tooltipText: root.statusText
+    onPressed: function(buttonCode) {
+      if (buttonCode === Qt.RightButton) {
+        if (root.alive || root.extended) root.activate("stop")
+        else if (root.sinks.length > 0) root.castTo(root.sinks[0])
+        else root.toggle()
+      } else if (buttonCode === Qt.MiddleButton) {
+        root.refresh()
+      } else {
+        root.toggle()
+      }
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(420))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      onMoveRequested: function(dx, dy) {
+        if (!root.cursorActive) { root.cursorActive = true; return }
+        root.moveCursor(dx, dy)
+      }
+      onActivateRequested: if (root.cursorActive) root.activateCursor()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTextKey: function(t) {
+        if (t === "m" || t === "M") root.extendMode = false
+        else if (t === "e" || t === "E") root.extendMode = true
+        else if (t === "s" || t === "S") root.activate("stop")
+        else if (t === "r" || t === "R") root.refresh()
+        else if (t === "+" || t === "=") root.activate("volup")
+        else if (t === "-") root.activate("voldown")
+        else if (t === "[") root.activate("syncearlier")
+        else if (t === "]") root.activate("synclater")
+        else if (t === "a" || t === "A") root.activate("sound")
+        else if (t === "c" || t === "C") root.activate("camera")
+      }
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+
+      Column {
+        id: column
+        width: flick.width
+        spacing: Style.space(12)
+
+        PanelHero {
+          width: parent.width
+          title: "OmaRoku"
+          meta: root.statusText
+          detail: root.casting ? "LIVE" : (root.encoder !== "" ? (root.encoderLabels[root.encoder] || root.encoder) : "")
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          iconOpacity: root.alive ? 1.0 : 0.5
+          iconComponent: Component {
+            Text {
+              text: "󰄘"
+              color: root.casting ? Color.accent : (root.alive ? root.foreground : root.dim)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.display
+            }
+          }
+        }
+
+        Text {
+          visible: root.actionStatus !== ""
+          width: parent.width
+          text: root.actionStatus
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
+
+        PanelSeparator { foreground: root.foreground }
+
+        Column {
+          width: parent.width
+          spacing: Style.space(10)
+
+          PanelSectionHeader {
+            text: "CAST"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Column {
+            id: actionColumn
+            width: parent.width
+            spacing: Style.space(6)
+
+            Repeater {
+              model: root.visibleActions
+              ActionRow {
+                required property var modelData
+                required property int index
+                width: actionColumn.width
+                action: modelData
+                rowIndex: index
+              }
+            }
+          }
+        }
+      }
+      }
+    }
+  }
+
+  component ActionRow: CursorSurface {
+    id: actionRow
+    property var action: null
+    property int rowIndex: 0
+
+    readonly property bool blocked: !root.installed && action && action.key === "cast"
+
+    hasCursor: root.cursorActive && root.cursorIndex === rowIndex
+    foreground: root.foreground
+    fill: root.hoverFill
+    currentFill: root.selectedFill
+    opacity: blocked ? 0.45 : 1.0
+
+    implicitHeight: rowInner.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: actionRow.blocked ? Qt.ArrowCursor : Qt.PointingHandCursor
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.cursorIndex = actionRow.rowIndex
+        root.buttonIndex = actionRow.action && actionRow.action.key === "" ? 0 : -1
+      }
+      onClicked: if (!actionRow.blocked && actionRow.action && actionRow.action.key !== "")
+        root.activate(actionRow.action.key, actionRow.action)
+    }
+
+    RowLayout {
+      id: rowInner
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(10)
+
+      Text {
+        text: actionRow.action ? String(actionRow.action.glyph || "") : ""
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.icon
+        Layout.alignment: Qt.AlignVCenter
+      }
+
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.space(1)
+
+        Text {
+          Layout.fillWidth: true
+          text: actionRow.action ? String(actionRow.action.title || "") : ""
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          elide: Text.ElideRight
+        }
+
+        Text {
+          Layout.fillWidth: true
+          visible: text !== ""
+          text: actionRow.blocked ? "Install wf-recorder first" : (actionRow.action ? String(actionRow.action.subtitle || "") : "")
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+        }
+      }
+
+      Repeater {
+        model: actionRow.action && actionRow.action.buttons ? actionRow.action.buttons : []
+        Rectangle {
+          id: inlineButton
+          required property var modelData
+          required property int index
+          readonly property bool current: actionRow.hasCursor && root.buttonIndex === index
+          Layout.alignment: Qt.AlignVCenter
+          implicitWidth: Style.space(30)
+          implicitHeight: Style.space(30)
+          radius: Style.space(6)
+          color: current || buttonMouse.containsMouse ? root.selectedFill : "transparent"
+          border.width: 1
+          border.color: current ? Color.accent : Qt.darker(root.foreground, 2.2)
+
+          Text {
+            anchors.centerIn: parent
+            text: String(inlineButton.modelData.glyph || "")
+            color: inlineButton.current ? Color.accent : root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.icon
+          }
+
+          MouseArea {
+            id: buttonMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onContainsMouseChanged: if (containsMouse) {
+              root.cursorActive = true
+              root.cursorIndex = actionRow.rowIndex
+              root.buttonIndex = inlineButton.index
+            }
+            onClicked: root.activate(inlineButton.modelData.key, actionRow.action)
+          }
+        }
+      }
+    }
+  }
+}

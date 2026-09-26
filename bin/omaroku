@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# Helper behind the OmaRoku bar widget.
+#
+# Pieces, each swappable:
+#   transport  bin/backends/<name>.py   discover / cast --ip --output --name
+#   control    bin/controls/<name>.py   probe <ip> / key <ip> <key>   (TV remote)
+#   encoder    picked once per machine: vaapi (Intel/AMD), nvenc, or x264
+#   audio      an "OmaRoku" null sink; sound goes to TV, laptop, or both
+#   camera     a pinned mpv window (rules in hypr/omaroku.lua); works
+#              with or without casting, e.g. for screen recordings
+#
+#   omaroku status                     JSON for the bar
+#   omaroku discover                   JSON list of TVs from every backend
+#   omaroku mirror|extend <id> [name]  start casting
+#   omaroku stop
+#   omaroku sound tv|laptop|both       where sound plays (live)
+#   omaroku camera on|off|toggle       camera picture-in-picture, any time
+#   omaroku corner br|bl               which bottom corner the camera sits in
+#   omaroku sync <ms>|+<ms>|-<ms>       audio delay vs picture; + = sound later (live)
+#   omaroku synctest                   10 s flash + beep on the cast screen, to tune sync
+#   omaroku remote <key>               TV remote key: VolumeUp, VolumeDown, VolumeMute, ...
+#   omaroku encoder                    print the chosen encoder (re-probes with --probe)
+#   omaroku firewall [tv-ip]           let one TV reach us on 7236 (pkexec, once per TV)
+set -u
+umask 077   # logs, prefs and state are private to this user
+
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+BACKENDS="$HERE/backends"
+CONTROLS="$HERE/controls"
+OUTPUT="TVCAST"
+MODE="${TV_CAST_MODE:-1920x1080@60}"
+TAG="omaroku miracast"
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/omaroku"
+STATE="$STATE_DIR/state.json"
+SINKS="$STATE_DIR/sinks.json"
+PREFS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omaroku"
+PREFS="$PREFS_DIR/prefs.json"
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/omaroku.log"
+CAST_SINK="omaroku"
+mkdir -p "$STATE_DIR" "$PREFS_DIR"
+
+json_get() { # <file> <key> [default]
+  python3 -c "import json,sys
+try: print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))
+except Exception: print(sys.argv[3])" "$1" "$2" "${3:-}"
+}
+pref() { json_get "$PREFS" "$1" "$2"; }
+set_pref() {
+  python3 -c "import json,sys
+p=sys.argv[1]
+try: d=json.load(open(p))
+except Exception: d={}
+d[sys.argv[2]]=sys.argv[3]
+json.dump(d, open(p,'w'))" "$PREFS" "$1" "$2"
+}
+
+installed() {
+  local c
+  for c in gpu-screen-recorder wf-recorder ffmpeg avahi-browse mpv pactl python3; do
+    command -v "$c" >/dev/null || return 1
+  done
+}
+extended() { hyprctl monitors -j 2>/dev/null | grep -q "\"name\": \"${OUTPUT}\""; }
+laptop_output() {
+  hyprctl monitors -j 2>/dev/null | python3 -c "
+import sys, json
+ms = [m for m in json.load(sys.stdin) if m['name'] != '$OUTPUT']
+f = [m for m in ms if m.get('focused')] or ms
+print(f[0]['name'] if f else 'eDP-1')"
+}
+cast_pid() {
+  local pid; pid=$(json_get "$STATE" pid "")
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+# ------------------------------------------------------------------ encoder
+# One tiny test encode per candidate; the first that works wins. Cached,
+# since drivers only change on updates (`omaroku encoder --probe` to redo).
+probe_encoder() {
+  local t="ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=s=640x360:r=30 -frames:v 5"
+  if [ -e /dev/dri/renderD128 ] &&
+     $t -vaapi_device /dev/dri/renderD128 -vf format=nv12,hwupload -c:v h264_vaapi -f null - 2>/dev/null; then
+    echo vaapi
+  elif $t -c:v h264_nvenc -f null - 2>/dev/null; then
+    echo nvenc
+  else
+    echo x264
+  fi
+}
+encoder() {
+  local forced; forced=$(pref encoder auto)
+  if [ "$forced" != auto ]; then echo "$forced"; return; fi
+  if [ ! -s "$STATE_DIR/encoder" ] || [ "${1:-}" = --probe ]; then
+    probe_encoder >"$STATE_DIR/encoder"
+  fi
+  cat "$STATE_DIR/encoder"
+}
+
+# -------------------------------------------------------------------- audio
+# Everything the TV hears is captured from the OmaRoku null sink's monitor.
+# "tv" makes that sink the default, "laptop" leaves the speakers as default
+# (the TV gets silence), "both" also loops the TV sink back to the speakers.
+default_sink() { pactl get-default-sink 2>/dev/null; }
+audio_setup() {
+  if ! pactl list short sinks | awk '{print $2}' | grep -qx "$CAST_SINK"; then
+    local cur; cur=$(default_sink)
+    [ "$cur" != "$CAST_SINK" ] && echo "$cur" >"$STATE_DIR/speakers"
+    pactl load-module module-null-sink sink_name="$CAST_SINK" \
+      sink_properties=device.description="OmaRoku" >/dev/null
+  fi
+}
+move_inputs() { # <sink>
+  pactl list short sink-inputs 2>/dev/null | awk '{print $1}' |
+    xargs -r -I{} pactl move-sink-input {} "$1" 2>/dev/null
+}
+unload_loopback() {
+  pactl list short modules 2>/dev/null | awk -v s="source=${CAST_SINK}.monitor" '$2=="module-loopback" && index($0,s){print $1}' |
+    xargs -r -n1 pactl unload-module 2>/dev/null
+}
+audio_mode() { # tv|laptop|both
+  local speakers; speakers=$(cat "$STATE_DIR/speakers" 2>/dev/null)
+  [ -n "$speakers" ] || speakers=$(default_sink)
+  unload_loopback
+  case "$1" in
+    laptop)
+      pactl set-default-sink "$speakers"; move_inputs "$speakers" ;;
+    both)
+      pactl set-default-sink "$CAST_SINK"; move_inputs "$CAST_SINK"
+      pactl load-module module-loopback source="${CAST_SINK}.monitor" sink="$speakers" \
+        latency_msec=20 source_dont_move=true sink_dont_move=true >/dev/null ;;
+    *)
+      pactl set-default-sink "$CAST_SINK"; move_inputs "$CAST_SINK" ;;
+  esac
+}
+# TVs power their speaker amp down on digital silence and clip the first
+# sound after it (a pause in a video). An inaudible noise floor keeps it awake.
+keepawake_start() {
+  keepawake_stop
+  setsid -f ffmpeg -hide_banner -loglevel quiet -re -f lavfi -i "anoisesrc=c=pink:a=0.02:r=48000" \
+    -ac 2 -f pulse -name omaroku-keepawake -device "$CAST_SINK" omaroku-keepawake >/dev/null 2>&1
+}
+keepawake_stop() { pkill -f "^ffmpeg .* -name omaroku-keepawake" 2>/dev/null; true; }
+audio_teardown() {
+  keepawake_stop
+  local speakers; speakers=$(cat "$STATE_DIR/speakers" 2>/dev/null)
+  unload_loopback
+  if [ -n "$speakers" ]; then pactl set-default-sink "$speakers"; move_inputs "$speakers"; fi
+  pactl list short modules 2>/dev/null | awk -v s="sink_name=${CAST_SINK}" '$2=="module-null-sink" && index($0,s){print $1}' |
+    xargs -r -n1 pactl unload-module 2>/dev/null
+  rm -f "$STATE_DIR/speakers"
+}
+
+# ------------------------------------------------------------------- camera
+camera_on() { [ "$(pref camera off)" = on ]; }
+camera_stop() { pkill -f "^mpv .*--wayland-app-id=omaroku-cam" 2>/dev/null; true; }
+# (Re)open the camera window per prefs; follows the TV display when extended.
+camera_apply() {
+  camera_stop
+  camera_on || return 0
+  [ -e /dev/video0 ] || return 0
+  local corner; corner=$(pref corner br)
+  local class="omaroku-cam-$corner"
+  extended && class="$class-ext"
+  setsid -f mpv --wayland-app-id="$class" --title="OmaRoku camera" \
+    --profile=low-latency --untimed --no-cache --no-osc --no-osd-bar --no-audio \
+    --no-input-default-bindings --no-config \
+    --demuxer-lavf-format=video4linux2 \
+    --demuxer-lavf-o=input_format=mjpeg,video_size=640x360,framerate=30 \
+    av://v4l2:/dev/video0 >/dev/null 2>&1
+}
+
+# ------------------------------------------------------------------ control
+remote_for() { # <ip> -> control backend name that answers, if any
+  local c
+  for c in "$CONTROLS"/*.py; do
+    [ -x "$c" ] || continue
+    if timeout 3 "$c" probe "$1" >/dev/null 2>&1; then basename "$c" .py; return 0; fi
+  done
+  return 1
+}
+
+# ----------------------------------------------------------------- firewall
+# The TV connects back to us on 7236 over the home network.
+lan_subnet() {
+  local dev
+  dev=$(ip -4 route show default 2>/dev/null | awk '{print $5; exit}')
+  ip -4 -o route show dev "$dev" scope link 2>/dev/null | awk '{print $1; exit}'
+}
+# Only the TV being cast to may reach 7236, one rule per TV address.
+firewall_ok() { # [ip]
+  grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf || return 0   # no ufw, nothing to open
+  local ip="${1:-$(cat "$STATE_DIR/target" 2>/dev/null)}"
+  [ -n "$ip" ] || return 0
+  grep -qF "tcp 7236 0.0.0.0/0 any ${ip} in" /etc/ufw/user.rules 2>/dev/null
+}
+allow_tv() { # <ip>: one password prompt the first time a TV is used
+  firewall_ok "$1" && return 0
+  pkexec ufw allow proto tcp from "$1" to any port 7236 comment "$TAG"
+}
+
+# ------------------------------------------------------------ do not disturb
+# Notifications would pop up on the TV; silence them while casting and put
+# the previous setting back afterwards.
+dnd_on() {
+  [ -s "$STATE_DIR/dnd_before" ] || omarchy-shell notifications dndState >"$STATE_DIR/dnd_before" 2>/dev/null
+  omarchy-shell notifications setDnd on >/dev/null 2>&1
+  omarchy-shell -q omarchy.indicators refresh 2>/dev/null
+}
+dnd_restore() {
+  local before; before=$(cat "$STATE_DIR/dnd_before" 2>/dev/null)
+  [ -n "$before" ] && omarchy-shell notifications setDnd "$before" >/dev/null 2>&1
+  omarchy-shell -q omarchy.indicators refresh 2>/dev/null
+  rm -f "$STATE_DIR/dnd_before"
+}
+
+# -------------------------------------------------------------------- cast
+remove_output() { extended && hyprctl output remove "$OUTPUT" >/dev/null; true; }
+
+stop_cast() {
+  local pid; pid=$(cast_pid)
+  if [ -n "$pid" ]; then
+    kill -TERM "$pid" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
+    kill -KILL "$pid" 2>/dev/null
+  fi
+  # Encoders of a killed backend must not outlive it. wf-recorder can hang
+  # on a dead pipe and ignore TERM, so escalate.
+  local pat='^(wf-recorder .* -o |gpu-screen-recorder .* -o /dev/stdout)'
+  pkill -f "$pat" 2>/dev/null
+  for _ in 1 2 3 4 5; do pgrep -f "$pat" >/dev/null || break; sleep 0.2; done
+  pkill -KILL -f "$pat" 2>/dev/null
+  true
+}
+
+start_cast() { # <sink-id> <output> <name>
+  local id="$1" output="$2" name="$3" backend="${1%%:*}" target="${1#*:}"
+  [ -x "$BACKENDS/$backend.py" ] || { echo "unknown backend: $backend" >&2; return 2; }
+  python3 -c "import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]).is_private else 1)" "$target" ||
+    { echo "refusing to cast to non-local address $target" >&2; return 2; }
+  allow_tv "$target" || { echo "firewall permission for $target was not granted" >&2; return 1; }
+  stop_cast
+  : >"$LOG"
+  audio_setup
+  audio_mode "$(pref sound tv)"
+  keepawake_start
+  dnd_on
+  camera_on && camera_apply
+  echo "$(remote_for "$target")" >"$STATE_DIR/remote"
+  echo "$target" >"$STATE_DIR/target"
+  TV_CAST_ENCODER="$(encoder)" TV_CAST_AUDIO="${CAST_SINK}.monitor" \
+    setsid -f "$BACKENDS/$backend.py" cast --ip "$target" --output "$output" --name "$name" >>"$LOG" 2>&1
+}
+
+case "${1:-status}" in
+  status)
+    b() { "$@" && echo true || echo false; }
+    s='{}'
+    [ -s "$STATE" ] && s=$(cat "$STATE")
+    alive=false; [ -n "$(cast_pid)" ] && alive=true
+    printf '{"installed":%s,"alive":%s,"extended":%s,"firewall":%s,"encoder":"%s","remote":"%s","sound":"%s","sync":%s,"camera":"%s","corner":"%s","hasCamera":%s,"cast":%s}\n' \
+      "$(b installed)" "$alive" "$(b extended)" "$(b firewall_ok)" "$(cat "$STATE_DIR/encoder" 2>/dev/null)" \
+      "$([ "$alive" = true ] && cat "$STATE_DIR/remote" 2>/dev/null)" \
+      "$(pref sound tv)" "$(pref av_offset 0)" "$(pref camera off)" "$(pref corner br)" "$(b test -e /dev/video0)" "$s"
+    ;;
+  discover)
+    encoder >/dev/null  # warm the cache off the cast path
+    for be in "$BACKENDS"/*.py; do timeout 10 "$be" discover 2>/dev/null; echo; done |
+      python3 -c "
+import sys, json
+out = []
+for line in sys.stdin:
+    line = line.strip()
+    if line:
+        try: out += json.loads(line)
+        except ValueError: pass
+print(json.dumps(out))" | tee "$SINKS"
+    ;;
+  mirror)
+    [ -n "${2:-}" ] || { echo "usage: omaroku mirror <sink-id> [name]" >&2; exit 2; }
+    remove_output
+    start_cast "$2" "$(laptop_output)" "${3:-$2}"
+    ;;
+  extend)
+    [ -n "${2:-}" ] || { echo "usage: omaroku extend <sink-id> [name]" >&2; exit 2; }
+    if ! extended; then
+      hyprctl output create headless "$OUTPUT" >/dev/null
+      hyprctl eval "hl.monitor({ output = \"${OUTPUT}\", mode = \"${MODE}\", position = \"auto-right\", scale = 1 })" >/dev/null
+    fi
+    # The TV shows workspace 9; pull it over even if it already had windows.
+    hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"9\", monitor = \"${OUTPUT}\" }))" >/dev/null
+    start_cast "$2" "$OUTPUT" "${3:-$2}"
+    ;;
+  stop)
+    stop_cast
+    dnd_restore
+    audio_teardown
+    remove_output
+    camera_on && camera_apply
+    rm -f "$STATE_DIR/remote"
+    printf '{"state":"idle","message":"Stopped"}\n' >"$STATE"
+    ;;
+  sound)
+    case "${2:-}" in tv|laptop|both) ;; *) echo "usage: omaroku sound tv|laptop|both" >&2; exit 2;; esac
+    set_pref sound "$2"
+    [ -n "$(cast_pid)" ] && audio_mode "$2"
+    true
+    ;;
+  camera)
+    case "${2:-toggle}" in
+      on|off) set_pref camera "$2" ;;
+      toggle) camera_on && set_pref camera off || set_pref camera on ;;
+      *) echo "usage: omaroku camera on|off|toggle" >&2; exit 2 ;;
+    esac
+    camera_apply
+    ;;
+  corner)
+    case "${2:-}" in br|bl) ;; *) echo "usage: omaroku corner br|bl" >&2; exit 2;; esac
+    set_pref corner "$2"
+    camera_on && camera_apply
+    true
+    ;;
+  sync)
+    cur=$(pref av_offset 0)
+    case "${2:-}" in
+      +*|-*) new=$(( cur + ${2} )) ;;
+      ''|*[!0-9]*) echo "usage: omaroku sync <ms>|+<ms>|-<ms>" >&2; exit 2 ;;
+      *) new=$2 ;;
+    esac
+    [ "$new" -gt 1000 ] && new=1000; [ "$new" -lt -1000 ] && new=-1000
+    set_pref av_offset "$new"
+    echo "$new"
+    ;;
+  synctest)
+    # Plays on the screen being cast, sound to wherever casting sends it.
+    out=$(json_get "$STATE" output "")
+    pkill -f "^mpv .*--wayland-app-id=omaroku-synctest" 2>/dev/null
+    setsid -f mpv --no-config --wayland-app-id=omaroku-synctest --title="OmaRoku sync test" \
+      --fs ${out:+--fs-screen-name="$out"} "$HERE/../assets/sync-test.mp4" >/dev/null 2>&1
+    ;;
+  remote)
+    ctl=$(cat "$STATE_DIR/remote" 2>/dev/null); target=$(cat "$STATE_DIR/target" 2>/dev/null)
+    [ -n "$ctl" ] && [ -n "$target" ] || { echo "no remote control for this TV" >&2; exit 1; }
+    "$CONTROLS/$ctl.py" key "$target" "${2:?key}"
+    ;;
+  encoder)
+    encoder "${2:-}"
+    ;;
+  firewall)
+    ip="${2:-$(cat "$STATE_DIR/target" 2>/dev/null)}"
+    [ -n "$ip" ] || { echo "usage: omaroku firewall <tv-ip>" >&2; exit 2; }
+    allow_tv "$ip"
+    ;;
+  *)
+    sed -n '11,23p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+    ;;
+esac

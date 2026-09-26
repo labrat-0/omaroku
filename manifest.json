@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.labrat-0.omaroku",
+  "name": "OmaRoku",
+  "version": "0.1.0",
+  "author": "mick 'labrat' donahue",
+  "license": "MIT",
+  "description": "Cast the desktop to a Roku or other Miracast TV: mirror or extend, TV volume, audio sync and a camera overlay.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "OmaRoku",
+    "description": "Mirror or extend the screen to a Roku or Miracast TV from the bar.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "extendMode": "1920x1080@60",
+      "refreshIntervalSec": 5
+    },
+    "schema": [
+      {
+        "key": "extendMode",
+        "type": "string",
+        "label": "Extended display mode (WxH@Hz)",
+        "defaultValue": "1920x1080@60"
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Status refresh (seconds)",
+        "min": 2,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 5
+      }
+    ]
+  }
+}
