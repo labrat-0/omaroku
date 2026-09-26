@@ -131,7 +131,9 @@ does not power down between sounds.
 
 ```
 manifest.json         plugin manifest
-Panel.qml             bar icon and panel
+Panel.qml             bar button and panel
+OmaRokuIcon.qml       the drawn TV-and-stick mark (neon glow, live pulse)
+SignalFlow.qml        laptop-to-TV dot-matrix particle flow in the panel
 bin/omaroku           helper: process lifetime, audio, camera, firewall, prefs
 bin/backends/*.py     transports (miracast.py: discovery + sender)
 bin/controls/*.py     TV remotes (roku.py: ECP volume and power)

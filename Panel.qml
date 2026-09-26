@@ -47,6 +47,7 @@ Panel {
   property int buttonIndex: -1   // -1: the row itself; >= 0: one of its inline buttons
   property bool cursorActive: false
 
+  readonly property color brand: "#a24dff"
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -68,10 +69,10 @@ Panel {
   readonly property var actions: {
     var out = []
     if (alive) {
-      out.push({ key: "stop", glyph: "󰓛", title: "Stop casting",
+      out.push({ section: "CAST", key: "stop", glyph: "󰓛", title: "Stop casting",
                  subtitle: extended ? "Disconnect and remove the extra display" : "Disconnect from " + castName })
       if (remote !== "")
-        out.push({ key: "", glyph: "󰕾", title: "TV volume", subtitle: "Roku remote  (- / +)",
+        out.push({ section: "LIVE", key: "", glyph: "󰕾", title: "TV volume", subtitle: "Roku remote  (- / +)",
                    buttons: [{ key: "voldown", glyph: "󰝞", tip: "Down" },
                              { key: "mute", glyph: "󰝟", tip: "Mute" },
                              { key: "volup", glyph: "󰝝", tip: "Up" }] })
@@ -79,26 +80,26 @@ Panel {
                       { key: "synctest", glyph: "󱑆", tip: "Flash + beep test" },
                       { key: "synclater", glyph: "󰒭", tip: "Sound later" }]
       if (sync !== 0) syncBtns.push({ key: "syncreset", glyph: "󰑙", tip: "Reset" })
-      out.push({ key: "", glyph: "󱑆",
+      out.push({ section: "LIVE", key: "", glyph: "󱑆",
                  title: "Sync " + (sync === 0 ? "0 ms" : (sync > 0 ? "+" + sync + " ms" : sync + " ms")),
                  subtitle: "Test, then nudge  ([ / ])",
                  buttons: syncBtns })
     } else {
-      out.push({ key: "mode", glyph: extendMode ? "󰍺" : "󰍹",
+      out.push({ section: "CAST", key: "mode", glyph: extendMode ? "󰍺" : "󰍹",
                  title: extendMode ? "Mode: extend" : "Mode: mirror",
                  subtitle: extendMode ? "TV becomes a second display to the right" : "TV shows this screen" })
       for (var i = 0; i < sinks.length; i++)
-        out.push({ key: "cast", sink: sinks[i], glyph: "󰄘", title: sinks[i].name,
+        out.push({ section: "CAST", key: "cast", sink: sinks[i], glyph: "󰄘", title: sinks[i].name,
                    subtitle: (extendMode ? "Extend to " : "Mirror to ") + sinks[i].ip })
-      out.push({ key: "refresh", glyph: "󰑐",
+      out.push({ section: "CAST", key: "refresh", glyph: "󰑐",
                  title: discovering ? "Looking for TVs…" : (sinks.length ? "Look again" : "No TVs found, look again"),
                  subtitle: "TVs on your Wi-Fi that allow screen mirroring" })
     }
-    out.push({ key: "sound", glyph: sound === "laptop" ? "󰓃" : "󰕾",
+    out.push({ section: "OPTIONS", key: "sound", glyph: sound === "laptop" ? "󰓃" : "󰕾",
                title: "Sound: " + (soundLabels[sound] || sound),
                subtitle: sound === "tv" ? "Volume keys set the TV level" : (sound === "both" ? "The laptop plays ahead of the TV" : "The TV stays silent") })
     if (hasCamera) {
-      out.push({ key: "camera", glyph: camera === "on" ? "󰄀" : "󰗟",
+      out.push({ section: "OPTIONS", key: "camera", glyph: camera === "on" ? "󰄀" : "󰗟",
                  title: camera === "on" ? "Hide camera" : "Show camera",
                  subtitle: camera === "on" ? "On, " + (cornerLabels[corner] || corner)
                                            : "Webcam in a corner, for casts and recordings",
@@ -106,12 +107,24 @@ Panel {
                                                tip: "Move " + (corner === "br" ? "left" : "right") }] : [] })
     }
     if (!firewallOk)
-      out.push({ key: "firewall", glyph: "󰒃", title: "Open firewall for casting",
+      out.push({ section: "OPTIONS", key: "firewall", glyph: "󰒃", title: "Open firewall for casting",
                  subtitle: "One-time: lets the TV connect back (asks for password)" })
     return out
   }
 
   readonly property var visibleActions: actions
+
+  // Status at a glance, under the hero.
+  readonly property var chips: {
+    var out = []
+    if (encoder !== "") out.push({ text: encoderLabels[encoder] || encoder, hot: false })
+    out.push({ text: "1080p · 30 fps", hot: casting })
+    out.push({ text: "sound: " + (soundLabels[sound] || sound), hot: false })
+    if (sync !== 0) out.push({ text: "sync " + (sync > 0 ? "+" : "") + sync + " ms", hot: false })
+    if (camera === "on") out.push({ text: "camera on", hot: true })
+    if (extended) out.push({ text: "workspace 9", hot: casting })
+    return out
+  }
 
   function runHelper(args) {
     Quickshell.execDetached(["env", "TV_CAST_MODE=" + extendModeSetting, helper].concat(args))
@@ -271,8 +284,17 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "󰄘"
-    foreground: root.barIconColor
+    iconComponent: Component {
+      Item {
+        OmaRokuIcon {
+          anchors.centerIn: parent
+          iconSize: Style.space(13)
+          color: root.barIconColor
+          accent: root.brand
+          live: root.casting
+        }
+      }
+    }
     slotSize: Style.bar.statusSlot
     tooltipText: root.statusText
     onPressed: function(buttonCode) {
@@ -344,11 +366,46 @@ Panel {
           fontFamily: root.fontFamily
           iconOpacity: root.alive ? 1.0 : 0.5
           iconComponent: Component {
-            Text {
-              text: "󰄘"
-              color: root.casting ? Color.accent : (root.alive ? root.foreground : root.dim)
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.display
+            OmaRokuIcon {
+              iconSize: Style.font.display
+              color: root.alive ? root.foreground : root.dim
+              accent: root.brand
+              glow: true
+              live: root.casting
+            }
+          }
+        }
+
+        SignalFlow {
+          width: parent.width
+          foreground: root.foreground
+          accent: root.brand
+          fontFamily: root.fontFamily
+          state_: root.casting ? "live" : (root.connecting ? "connecting" : "idle")
+          visible: root.opened
+        }
+
+        Flow {
+          width: parent.width
+          spacing: Style.space(6)
+          Repeater {
+            model: root.chips
+            Rectangle {
+              required property var modelData
+              height: chipText.implicitHeight + Style.space(6)
+              width: chipText.implicitWidth + Style.space(14)
+              radius: height / 2
+              color: Qt.rgba(root.brand.r, root.brand.g, root.brand.b, modelData.hot ? 0.22 : 0.08)
+              border.width: 1
+              border.color: Qt.rgba(root.brand.r, root.brand.g, root.brand.b, modelData.hot ? 0.9 : 0.4)
+              Text {
+                id: chipText
+                anchors.centerIn: parent
+                text: modelData.text
+                color: modelData.hot ? "#f2e6ff" : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
             }
           }
         }
@@ -369,12 +426,6 @@ Panel {
           width: parent.width
           spacing: Style.space(10)
 
-          PanelSectionHeader {
-            text: "CAST"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
           Column {
             id: actionColumn
             width: parent.width
@@ -382,12 +433,26 @@ Panel {
 
             Repeater {
               model: root.visibleActions
-              ActionRow {
+              Column {
                 required property var modelData
                 required property int index
                 width: actionColumn.width
-                action: modelData
-                rowIndex: index
+                spacing: Style.space(6)
+
+                PanelSectionHeader {
+                  visible: index === 0 || root.visibleActions[index - 1].section !== modelData.section
+                  topPadding: index === 0 ? 0 : Style.space(6)
+                  text: modelData.section || ""
+                  color: root.brand
+                  foreground: root.foreground
+                  fontFamily: root.fontFamily
+                }
+
+                ActionRow {
+                  width: parent.width
+                  action: modelData
+                  rowIndex: index
+                }
               }
             }
           }
