@@ -21,6 +21,7 @@ Panel {
   property string castState: "idle"
   property string castMessage: ""
   property string castName: ""
+  property string castTarget: ""
   property bool extended: false
   property bool firewallOk: true
   property var sinks: []
@@ -70,8 +71,10 @@ Panel {
   readonly property var actions: {
     var out = []
     if (alive) {
-      out.push({ section: "CAST", key: "stop", glyph: "󰓛", title: "Stop casting",
-                 subtitle: extended ? "Disconnect and remove the extra display" : "Disconnect from " + castName })
+      out.push({ section: "CAST", key: "stop", glyph: "󰅖", danger: true,
+                 title: connecting ? "Cancel" : "Disconnect",
+                 subtitle: connecting ? "Stop trying to reach " + castName
+                                      : (extended ? "Stop casting and remove the extra display" : "Stop casting to " + castName) + "  (s)" })
       if (remote !== "")
         out.push({ section: "LIVE", key: "", glyph: "󰕾", title: "TV volume", subtitle: "Roku remote  (- / +)",
                    buttons: [{ key: "voldown", glyph: "󰝞", tip: "Down" },
@@ -86,6 +89,12 @@ Panel {
                  subtitle: "Test, then nudge  ([ / ])",
                  buttons: syncBtns })
     } else {
+      if (castState === "error" && castTarget !== "")
+        out.push({ section: "CAST", key: "retry", glyph: "󰀦", warn: true,
+                   title: "Couldn't connect to " + castName,
+                   subtitle: (castMessage.indexOf("never connected") !== -1
+                              ? "Accept the prompt on the TV, or set Screen mirroring to Prompt"
+                              : castMessage) + ". Press to try again" })
       out.push({ section: "CAST", key: "mode", glyph: extendMode ? "󰍺" : "󰍹",
                  title: extendMode ? "Mode: extend" : "Mode: mirror",
                  subtitle: extendMode ? "TV becomes a second display to the right" : "TV shows this screen" })
@@ -160,6 +169,7 @@ Panel {
 
   function activate(key, action) {
     if (key === "cast" && action) castTo(action.sink)
+    else if (key === "retry") castTo({ id: "miracast:" + castTarget, name: castName })
     else if (key === "mode") extendMode = !extendMode
     else if (key === "refresh") discover()
     else if (key === "stop") { actionStatus = ""; runHelper(["stop"]) }
@@ -252,6 +262,7 @@ Panel {
         root.castState = String(c.state || "idle")
         root.castMessage = String(c.message || "")
         root.castName = String(c.name || c.target || "")
+        root.castTarget = String(c.target || "")
         root.encoder = String(s.encoder || "")
         root.remote = String(s.remote || "")
         root.sound = String(s.sound || "tv")
@@ -479,6 +490,17 @@ Panel {
     property int rowIndex: 0
 
     readonly property bool blocked: !root.installed && action && action.key === "cast"
+    readonly property color tone: action && action.danger ? "#ff4d6d" : (action && action.warn ? "#ffb020" : "transparent")
+    readonly property bool toned: action && (action.danger === true || action.warn === true)
+
+    Rectangle {
+      anchors.fill: parent
+      visible: actionRow.toned
+      radius: Style.space(8)
+      color: Qt.rgba(actionRow.tone.r, actionRow.tone.g, actionRow.tone.b, actionRow.hasCursor ? 0.22 : 0.12)
+      border.width: 1
+      border.color: Qt.rgba(actionRow.tone.r, actionRow.tone.g, actionRow.tone.b, actionRow.hasCursor ? 1.0 : 0.7)
+    }
 
     hasCursor: root.cursorActive && root.cursorIndex === rowIndex
     foreground: root.foreground
@@ -512,7 +534,7 @@ Panel {
 
       Text {
         text: actionRow.action ? String(actionRow.action.glyph || "") : ""
-        color: root.foreground
+        color: actionRow.toned ? actionRow.tone : root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.icon
         Layout.alignment: Qt.AlignVCenter
@@ -525,7 +547,8 @@ Panel {
         Text {
           Layout.fillWidth: true
           text: actionRow.action ? String(actionRow.action.title || "") : ""
-          color: root.foreground
+          color: actionRow.toned ? actionRow.tone : root.foreground
+          font.bold: actionRow.toned
           font.family: root.fontFamily
           font.pixelSize: Style.font.body
           elide: Text.ElideRight
