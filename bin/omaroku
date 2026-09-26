@@ -18,6 +18,7 @@
 #   omaroku corner br|bl               which bottom corner the camera sits in
 #   omaroku sync <ms>|+<ms>|-<ms>       audio delay vs picture; + = sound later (live)
 #   omaroku synctest                   10 s flash + beep on the cast screen, to tune sync
+#   omaroku screen off|on|toggle       laptop screen dark while casting (backlight)
 #   omaroku remote <key>               TV remote key: VolumeUp, VolumeDown, VolumeMute, ...
 #   omaroku encoder                    print the chosen encoder (re-probes with --probe)
 #   omaroku firewall [tv-ip]           let one TV reach us on 7236 (pkexec, once per TV)
@@ -169,6 +170,42 @@ camera_apply() {
     av://v4l2:/dev/video0 >/dev/null 2>&1
 }
 
+# ------------------------------------------------------------ laptop screen
+# "TV only": the laptop panel goes dark through its backlight, not DPMS, so
+# Hyprland keeps drawing it and mirror capture keeps getting frames. The old
+# level is saved and comes back on toggle, on stop, and (watchdog) if the
+# cast process dies. The brightness keys also bring it back at any time.
+BL_SAVED="$STATE_DIR/backlight"
+BL_WATCH="$STATE_DIR/screen-watchdog.pid"
+# Stop our own watchdog by its recorded PID, never by matching command text.
+watchdog_stop() {
+  local w; w=$(cat "$BL_WATCH" 2>/dev/null)
+  [ -n "$w" ] && [ "$(ps -o args= -p "$w" 2>/dev/null | grep -c omaroku-screen-watchdog)" = 1 ] && kill "$w" 2>/dev/null
+  rm -f "$BL_WATCH"
+}
+screen_dark() { [ -s "$BL_SAVED" ] && [ "$(brightnessctl -m -c backlight 2>/dev/null | cut -d, -f3)" = 0 ]; }
+screen_on() {
+  watchdog_stop
+  if [ -s "$BL_SAVED" ]; then
+    brightnessctl -q -c backlight set "$(cat "$BL_SAVED")" 2>/dev/null
+    rm -f "$BL_SAVED"
+  fi
+  true
+}
+screen_off() {
+  local pid; pid=$(cast_pid)
+  [ -n "$pid" ] || { echo "only while casting" >&2; return 1; }
+  command -v brightnessctl >/dev/null || { echo "brightnessctl not installed" >&2; return 1; }
+  [ -s "$BL_SAVED" ] || brightnessctl -m -c backlight | cut -d, -f3 >"$BL_SAVED"
+  brightnessctl -q -c backlight set 0
+  watchdog_stop
+  setsid -f bash -c 'echo $$ >"$3"
+    while kill -0 "$1" 2>/dev/null && [ -s "$2" ]; do sleep 2; done
+    [ -s "$2" ] && brightnessctl -q -c backlight set "$(cat "$2")" && rm -f "$2"
+    rm -f "$3"' \
+    omaroku-screen-watchdog "$pid" "$BL_SAVED" "$BL_WATCH" >/dev/null 2>&1
+}
+
 # ------------------------------------------------------------------ control
 remote_for() { # <ip> -> control backend name that answers, if any
   local c
@@ -257,10 +294,10 @@ case "${1:-status}" in
     s='{}'
     [ -s "$STATE" ] && s=$(cat "$STATE")
     alive=false; [ -n "$(cast_pid)" ] && alive=true
-    printf '{"installed":%s,"alive":%s,"extended":%s,"firewall":%s,"encoder":"%s","remote":"%s","sound":"%s","sync":%s,"camera":"%s","corner":"%s","hasCamera":%s,"cast":%s}\n' \
+    printf '{"installed":%s,"alive":%s,"extended":%s,"firewall":%s,"encoder":"%s","remote":"%s","sound":"%s","sync":%s,"screenOff":%s,"camera":"%s","corner":"%s","hasCamera":%s,"cast":%s}\n' \
       "$(b installed)" "$alive" "$(b extended)" "$(b firewall_ok)" "$(cat "$STATE_DIR/encoder" 2>/dev/null)" \
       "$([ "$alive" = true ] && cat "$STATE_DIR/remote" 2>/dev/null)" \
-      "$(pref sound tv)" "$(pref av_offset 0)" "$(pref camera off)" "$(pref corner br)" "$(b test -e /dev/video0)" "$s"
+      "$(pref sound tv)" "$(pref av_offset 0)" "$(b screen_dark)" "$(pref camera off)" "$(pref corner br)" "$(b test -e /dev/video0)" "$s"
     ;;
   discover)
     encoder >/dev/null  # warm the cache off the cast path
@@ -292,6 +329,7 @@ print(json.dumps(out))" | tee "$SINKS"
     ;;
   stop)
     stop_cast
+    screen_on
     dnd_restore
     audio_teardown
     remove_output
@@ -336,6 +374,14 @@ print(json.dumps(out))" | tee "$SINKS"
     pkill -f "^mpv .*--wayland-app-id=omaroku-synctest" 2>/dev/null
     setsid -f mpv --no-config --wayland-app-id=omaroku-synctest --title="OmaRoku sync test" \
       --fs ${out:+--fs-screen-name="$out"} "$HERE/../assets/sync-test.mp4" >/dev/null 2>&1
+    ;;
+  screen)
+    case "${2:-toggle}" in
+      off) screen_off ;;
+      on) screen_on ;;
+      toggle) if screen_dark; then screen_on; else screen_off; fi ;;
+      *) echo "usage: omaroku screen off|on|toggle" >&2; exit 2 ;;
+    esac
     ;;
   remote)
     ctl=$(cat "$STATE_DIR/remote" 2>/dev/null); target=$(cat "$STATE_DIR/target" 2>/dev/null)

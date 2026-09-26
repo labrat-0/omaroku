@@ -10,6 +10,8 @@ PC, straight from the bar. No extra app window and no screen picker.
 - **Audio sync** control with a built-in flash-and-beep test
 - **Camera overlay**: your webcam pinned in a bottom corner, for casts or
   screen recordings, with or without a TV
+- **Laptop screen off**: go TV-only while casting; the laptop panel goes dark
+  and comes back on its own when you stop, or if the cast drops
 - Notifications are silenced while casting and restored afterwards
 
 > Private work in progress. Plugins run as unsandboxed code on your machine;
@@ -32,7 +34,7 @@ automatically: VA-API (Intel, AMD), then NVENC (NVIDIA), then software x264.
 ## Requirements
 
 ```
-omarchy pkg add gpu-screen-recorder wf-recorder ffmpeg avahi mpv python
+omarchy pkg add gpu-screen-recorder wf-recorder ffmpeg avahi mpv python brightnessctl
 ```
 
 Optional, for GPU encoding on Intel: `intel-media-driver`.
@@ -82,6 +84,7 @@ Open **OmaRoku** in the bar, pick mirror or extend, then pick a TV.
 | `m` / `e` | Mirror / extend mode |
 | `a` | Cycle sound: TV only, laptop only, both |
 | `c` | Camera on or off |
+| `l` | Laptop screen off / on (while casting) |
 | `+` / `-` | TV volume |
 | `[` / `]` | Sound earlier / later (50 ms) |
 | `s` | Stop casting |
@@ -94,8 +97,17 @@ bin/omaroku status | discover | mirror <id> | extend <id> | stop
 bin/omaroku sound tv|laptop|both
 bin/omaroku camera on|off|toggle      bin/omaroku corner br|bl
 bin/omaroku sync <ms>|+<ms>|-<ms>     bin/omaroku synctest
-bin/omaroku remote VolumeUp|VolumeDown|VolumeMute
+bin/omaroku screen off|on|toggle      bin/omaroku remote VolumeUp|VolumeDown|VolumeMute
 ```
+
+### Laptop screen off
+
+This darkens the laptop panel through its backlight (`brightnessctl`) instead
+of powering it off. Hyprland keeps drawing it, so mirror capture keeps getting
+frames, and extend keeps working. Omarchy's own `omarchy brightness display
+off` powers off every display, which would freeze the TV. The previous
+brightness is restored when you toggle back, when casting stops, or by a small
+watchdog if the cast process dies; the brightness keys work at any time.
 
 ### Audio sync
 

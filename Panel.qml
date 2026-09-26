@@ -31,6 +31,7 @@ Panel {
   property string remote: ""
   property string sound: "tv"
   property int sync: 0
+  property bool screenOff: false
   property string camera: "off"
   property string corner: "br"
   property bool hasCamera: false
@@ -95,6 +96,11 @@ Panel {
                  title: discovering ? "Looking for TVs…" : (sinks.length ? "Look again" : "No TVs found, look again"),
                  subtitle: "TVs on your Wi-Fi that allow screen mirroring" })
     }
+    if (alive)
+      out.push({ section: "OPTIONS", key: "screen", glyph: screenOff ? "󰶐" : "󰍹",
+                 title: screenOff ? "Laptop screen: off" : "Laptop screen: on",
+                 subtitle: screenOff ? "TV only. Brightness keys also bring it back (l)"
+                                     : "Turn it dark and use the TV only (l)" })
     out.push({ section: "OPTIONS", key: "sound", glyph: sound === "laptop" ? "󰓃" : "󰕾",
                title: "Sound: " + (soundLabels[sound] || sound),
                subtitle: sound === "tv" ? "Volume keys set the TV level" : (sound === "both" ? "The laptop plays ahead of the TV" : "The TV stays silent") })
@@ -122,6 +128,7 @@ Panel {
     out.push({ text: "sound: " + (soundLabels[sound] || sound), hot: false })
     if (sync !== 0) out.push({ text: "sync " + (sync > 0 ? "+" : "") + sync + " ms", hot: false })
     if (camera === "on") out.push({ text: "camera on", hot: true })
+    if (screenOff) out.push({ text: "TV only", hot: true })
     if (extended) out.push({ text: "workspace 9", hot: casting })
     return out
   }
@@ -156,6 +163,7 @@ Panel {
     else if (key === "mode") extendMode = !extendMode
     else if (key === "refresh") discover()
     else if (key === "stop") { actionStatus = ""; runHelper(["stop"]) }
+    else if (key === "screen") { screenOff = !screenOff; runHelper(["screen", screenOff ? "off" : "on"]) }
     else if (key === "sound") { sound = soundNext[sound] || "tv"; runHelper(["sound", sound]) }
     else if (key === "camera") { camera = camera === "on" ? "off" : "on"; runHelper(["camera", camera]) }
     else if (key === "corner") { corner = corner === "br" ? "bl" : "br"; runHelper(["corner", corner]) }
@@ -224,6 +232,7 @@ Panel {
     function toggle(): void { root.toggle() }
     function discover(): string { root.discover(); return "ok" }
     function camera(): string { root.activate("camera"); return root.camera }
+    function screen(): string { if (root.alive) root.activate("screen"); return root.screenOff ? "off" : "on" }
     function stop(): string { root.activate("stop"); return "ok" }
     function status(): string { return root.statusText }
   }
@@ -247,6 +256,7 @@ Panel {
         root.remote = String(s.remote || "")
         root.sound = String(s.sound || "tv")
         root.sync = Number(s.sync || 0)
+        root.screenOff = s.screenOff === true
         root.camera = String(s.camera || "off") === "on" ? "on" : "off"
         root.corner = String(s.corner || "br")
         root.hasCamera = s.hasCamera === true
@@ -340,6 +350,7 @@ Panel {
         else if (t === "[") root.activate("syncearlier")
         else if (t === "]") root.activate("synclater")
         else if (t === "a" || t === "A") root.activate("sound")
+        else if (t === "l" || t === "L") { if (root.alive) root.activate("screen") }
         else if (t === "c" || t === "C") root.activate("camera")
       }
 
