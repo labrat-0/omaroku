@@ -28,7 +28,8 @@ Panel {
   property bool firewallOk: true
   property var sinks: []
   property bool discovering: false
-  property bool extendMode: false
+  property string castMode: "mirror"   // mirror | extend | session
+  property string castOutput: ""
   property string actionStatus: ""
   property string encoder: ""
   property string remote: ""
@@ -47,6 +48,14 @@ Panel {
 
   readonly property bool casting: alive && castState === "streaming"
   readonly property bool connecting: alive && castState === "connecting"
+  readonly property bool session: alive && castOutput === "session"
+  readonly property var modeNext: ({ mirror: "extend", extend: "session", session: "mirror" })
+  readonly property var modeInfo: ({
+    mirror:  { glyph: "󰍹", title: "Mode: mirror", subtitle: "TV shows this screen", verb: "Mirror to " },
+    extend:  { glyph: "󰍺", title: "Mode: extend", subtitle: "TV becomes a second display to the right", verb: "Extend to " },
+    session: { glyph: "󰎈", title: "Mode: RATLABS session",
+               subtitle: "Your sound on the TV; the screen stays private", verb: "Session on " }
+  })
 
   property int cursorIndex: 0
   property int buttonIndex: -1   // -1: the row itself; >= 0: one of its inline buttons
@@ -64,7 +73,7 @@ Panel {
 
   readonly property string statusText: {
     if (!installed) return "Needs wf-recorder, ffmpeg and avahi"
-    if (casting) return (extended ? "Extending to " : "Mirroring to ") + castName
+    if (casting) return (session ? "RATLABS session on " : (extended ? "Extending to " : "Mirroring to ")) + castName
     if (connecting) return castMessage !== "" ? castMessage + "…" : "Connecting…"
     if (castState === "error" && castMessage !== "") return castMessage
     return "Not casting"
@@ -77,7 +86,8 @@ Panel {
       out.push({ section: "CAST", key: "stop", glyph: "󰅖", danger: true,
                  title: connecting ? "Cancel" : "Disconnect",
                  subtitle: connecting ? "Stop trying to reach " + castName
-                                      : (extended ? "Stop casting and remove the extra display" : "Stop casting to " + castName) + "  (s)" })
+                                      : (session ? "End the session on " + castName
+                                                 : (extended ? "Stop casting and remove the extra display" : "Stop casting to " + castName)) + "  (s)" })
       if (remote !== "")
         out.push({ section: "LIVE", key: "", glyph: "󰕾", title: "TV volume", subtitle: "Roku remote  (- / +)",
                    buttons: [{ key: "voldown", glyph: "󰝞", tip: "Down" },
@@ -87,7 +97,8 @@ Panel {
                       { key: "synctest", glyph: "󱑆", tip: "Flash + beep test" },
                       { key: "synclater", glyph: "󰒭", tip: "Sound later" }]
       if (sync !== 0) syncBtns.push({ key: "syncreset", glyph: "󰑙", tip: "Reset" })
-      out.push({ section: "LIVE", key: "", glyph: "󱑆",
+      // A session shows a still card: there is no picture for the sound to sync with.
+      if (!session) out.push({ section: "LIVE", key: "", glyph: "󱑆",
                  title: "Sync " + (sync === 0 ? "0 ms" : (sync > 0 ? "+" + sync + " ms" : sync + " ms")),
                  subtitle: "For " + (tv !== "" ? tv : "this TV") + ": test, then nudge  ([ / ])",
                  buttons: syncBtns })
@@ -98,17 +109,20 @@ Panel {
                    subtitle: (castMessage.indexOf("never connected") !== -1
                               ? "Accept the prompt on the TV, or set Screen mirroring to Prompt"
                               : castMessage) + ". Press to try again" })
-      out.push({ section: "CAST", key: "mode", glyph: extendMode ? "󰍺" : "󰍹",
-                 title: extendMode ? "Mode: extend" : "Mode: mirror",
-                 subtitle: extendMode ? "TV becomes a second display to the right" : "TV shows this screen" })
+      var mi = modeInfo[castMode] || modeInfo.mirror
+      // Click the row to step through the modes, or pick one with its button.
+      out.push({ section: "CAST", key: "mode", glyph: mi.glyph, title: mi.title, subtitle: mi.subtitle + "  (m / e / v)",
+                 buttons: [{ key: "mode-mirror", glyph: modeInfo.mirror.glyph, tip: "Mirror", on: castMode === "mirror" },
+                           { key: "mode-extend", glyph: modeInfo.extend.glyph, tip: "Extend", on: castMode === "extend" },
+                           { key: "mode-session", glyph: modeInfo.session.glyph, tip: "RATLABS session", on: castMode === "session" }] })
       for (var i = 0; i < sinks.length; i++)
-        out.push({ section: "CAST", key: "cast", sink: sinks[i], glyph: "󰄘", title: sinks[i].name,
-                   subtitle: (extendMode ? "Extend to " : "Mirror to ") + sinks[i].ip })
+        out.push({ section: "CAST", key: "cast", sink: sinks[i], glyph: castMode === "session" ? "󰎈" : "󰄘",
+                   title: sinks[i].name, subtitle: mi.verb + sinks[i].ip })
       out.push({ section: "CAST", key: "refresh", glyph: "󰑐",
                  title: discovering ? "Looking for TVs…" : (sinks.length ? "Look again" : "No TVs found, look again"),
                  subtitle: "TVs on your Wi-Fi that allow screen mirroring" })
     }
-    if (alive)
+    if (alive && !session)
       out.push({ section: "OPTIONS", key: "screen", glyph: screenOff ? "󰶐" : "󰍹",
                  title: screenOff ? "Laptop screen: off" : "Laptop screen: on",
                  subtitle: screenOff ? "TV only. Brightness keys also bring it back (l)"
@@ -136,6 +150,7 @@ Panel {
   readonly property var chips: {
     var out = []
     if (encoder !== "") out.push({ text: encoderLabels[encoder] || encoder, hot: false })
+    if (session) out.push({ text: "RATLABS SESSIONS", hot: true })
     out.push({ text: "1080p · 30 fps", hot: casting })
     out.push({ text: "sound: " + (soundLabels[sound] || sound), hot: false })
     if (sync !== 0) out.push({ text: "sync " + (sync > 0 ? "+" : "") + sync + " ms", hot: false })
@@ -167,13 +182,14 @@ Panel {
     castState = "connecting"
     castMessage = "Connecting to " + sink.name
     alive = true
-    runHelper([extendMode ? "extend" : "mirror", sink.id, sink.name])
+    runHelper([castMode, sink.id, sink.name])
   }
 
   function activate(key, action) {
     if (key === "cast" && action) castTo(action.sink)
     else if (key === "retry") castTo({ id: "miracast:" + castTarget, name: castName })
-    else if (key === "mode") extendMode = !extendMode
+    else if (key === "mode") castMode = modeNext[castMode] || "mirror"
+    else if (key.indexOf("mode-") === 0) castMode = key.slice(5)
     else if (key === "refresh") discover()
     else if (key === "stop") { actionStatus = ""; runHelper(["stop"]) }
     else if (key === "screen") { screenOff = !screenOff; runHelper(["screen", screenOff ? "off" : "on"]) }
@@ -266,6 +282,7 @@ Panel {
         root.castMessage = String(c.message || "")
         root.castName = String(c.name || c.target || "")
         root.castTarget = String(c.target || "")
+        root.castOutput = String(c.output || "")
         root.encoder = String(s.encoder || "")
         root.remote = String(s.remote || "")
         root.sound = String(s.sound || "tv")
@@ -356,8 +373,9 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
-        if (t === "m" || t === "M") root.extendMode = false
-        else if (t === "e" || t === "E") root.extendMode = true
+        if (t === "m" || t === "M") root.castMode = "mirror"
+        else if (t === "e" || t === "E") root.castMode = "extend"
+        else if (t === "v" || t === "V") root.castMode = "session"
         else if (t === "s" || t === "S") root.activate("stop")
         else if (t === "r" || t === "R") root.refresh()
         else if (t === "+" || t === "=") root.activate("volup")
@@ -585,20 +603,21 @@ Panel {
           required property var modelData
           required property int index
           readonly property bool current: actionRow.hasCursor && root.buttonIndex === index
+          readonly property bool on: inlineButton.modelData.on === true   // a selected choice, e.g. the mode
           Layout.alignment: Qt.AlignVCenter
           implicitWidth: Style.space(30)
           implicitHeight: Style.space(30)
           radius: Style.space(6)
-          color: current || buttonMouse.containsMouse ? root.selectedFill : "transparent"
+          color: current || on || buttonMouse.containsMouse ? root.selectedFill : "transparent"
           border.width: 1
-          border.color: current ? Color.accent : Qt.darker(root.foreground, 2.2)
+          border.color: current || on ? Color.accent : Qt.darker(root.foreground, 2.2)
 
           Text {
 
             textFormat: Text.PlainText
             anchors.centerIn: parent
             text: String(inlineButton.modelData.glyph || "")
-            color: inlineButton.current ? Color.accent : root.foreground
+            color: inlineButton.current || inlineButton.on ? Color.accent : root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.font.icon
           }

@@ -10,6 +10,9 @@ PC, straight from the bar. No extra app window and no screen picker.
 - **Audio sync** control with a built-in flash-and-beep test
 - **Camera overlay**: your webcam pinned in a bottom corner, for casts or
   screen recordings, with or without a TV
+- **RATLABS session**: send just your sound to the TV, under a full-screen
+  RATLABS SESSIONS card (the ratlabs.tech dot-matrix rat and wordmark in the
+  lab). Your desktop never leaves the laptop
 - **Laptop screen off**: go TV-only while casting; the laptop panel goes dark
   and comes back on its own when you stop, or if the cast drops
 - Notifications are silenced while casting and restored afterwards
@@ -77,11 +80,11 @@ Firewall rules the plugin added carry the comment `omaroku miracast`
 
 ## Use
 
-Open **OmaRoku** in the bar, pick mirror or extend, then pick a TV.
+Open **OmaRoku** in the bar, pick mirror, extend or RATLABS session, then pick a TV.
 
 | Key | Action |
 |---|---|
-| `m` / `e` | Mirror / extend mode |
+| `m` / `e` / `v` | Mirror / extend / RATLABS session mode |
 | `a` | Cycle sound: TV only, laptop only, both |
 | `c` | Camera on or off |
 | `l` | Laptop screen off / on (while casting) |
@@ -93,7 +96,7 @@ Open **OmaRoku** in the bar, pick mirror or extend, then pick a TV.
 Everything is also available from the command line:
 
 ```
-bin/omaroku status | discover | mirror <id> | extend <id> | stop
+bin/omaroku status | discover | mirror <id> | extend <id> | session <id> | stop
 bin/omaroku sound tv|laptop|both
 bin/omaroku camera on|off|toggle      bin/omaroku corner br|bl
 bin/omaroku sync <ms>|+<ms>|-<ms>     bin/omaroku synctest
@@ -115,6 +118,28 @@ frames, and extend keeps working. Omarchy's own `omarchy brightness display
 off` powers off every display, which would freeze the TV. The previous
 brightness is restored when you toggle back, when casting stops, or by a small
 watchdog if the cast process dies; the brightness keys work at any time.
+
+### RATLABS session
+
+A session casts sound, not the screen. The TV shows a still 1080p card,
+`assets/session/session-card.png`, drawn the way the ratlabs.tech hero draws
+itself: the lab room with the site's grade, vignette and scanlines, the
+dot-matrix pixel rat, dot-matrix RATLABS and SESSIONS, and the site's tagline.
+`bin/session.py` streams that card with your sound. A still costs almost nothing
+to encode (about a third of one core with VA-API), so the sound always keeps
+up.
+
+Sound follows the **Sound** option as usual; *laptop only* is switched to *TV
+only* for a session, since the point is the TV. Notifications are left alone,
+because nothing from the desktop reaches the TV.
+
+To change the card, edit `assets/session/stage.html` and capture it again
+(needs Chromium; a few seconds). It renders with a copy of the site's
+`rat-dots.js` and the bundled Press Start 2P font:
+
+```
+node assets/session/render.mjs
+```
 
 ### Audio sync
 
@@ -159,6 +184,10 @@ bin/backends/*.py     transports (miracast.py: discovery + sender)
 bin/controls/*.py     TV remotes (roku.py: ECP volume and power)
 hypr/omaroku.lua      Hyprland window and workspace rules
 assets/sync-test.mp4  flash and beep clip for audio sync
+bin/session.py        RATLABS session stream: the still card and your sound
+assets/session/       the card (session-card.png) and what draws it:
+                      stage.html, render.mjs, rat-dots.js, the lab still,
+                      the pixel rat, Press Start 2P (OFL)
 ```
 
 ## Adding a TV type

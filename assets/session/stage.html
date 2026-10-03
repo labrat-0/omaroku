@@ -1,0 +1,74 @@
+<!doctype html>
+<!--
+  The RATLABS SESSIONS card the TV shows during an audio session, drawn the way
+  the ratlabs.tech hero draws it: the lab room, a dot-matrix pixel rat and a
+  dot-matrix wordmark. render.mjs captures it once into session-card.png; the
+  session streams that still with the sound.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Press Start 2P"; src: url(PressStart2P-Regular.ttf); }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  /* the room, graded and vignetted like the site's .room */
+  .room { position: absolute; inset: 0; background: #000 url(ratlabs-room.jpg) center / cover;
+          filter: contrast(1.05) brightness(.95) saturate(.9); }
+  .shade { position: absolute; inset: 0;
+           background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.45) 100%), rgba(0,0,0,.18); }
+  /* scanlines over everything, as the site's body::after */
+  .scan { position: absolute; inset: 0; z-index: 9;
+          background: repeating-linear-gradient(to bottom, transparent 0 3px, rgba(0,0,0,0.08) 3px 4px); }
+  #stage { position: absolute; left: 0; top: 168px; width: 1920px;
+           display: flex; flex-direction: column; align-items: center; }
+  #rat { width: 640px; }
+  .line { width: 1920px; display: flex; justify-content: center; }
+  h1, h2 { font-family: "Press Start 2P"; font-weight: 400; margin: 0; letter-spacing: .1em; line-height: 1.1; color: #fff; }
+  h1 { font-size: 104px; margin-top: 22px; }
+  h2 { font-size: 48px; margin-top: 26px; letter-spacing: .3em; }
+  /* the hero wordmark's lift and glow, kept when it becomes dots */
+  h1 .rd-text { filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 14px rgba(57,211,83,.35)); }
+  h2 .rd-text { filter: drop-shadow(0 0 6px rgba(57,211,83,.45)); }
+  .tag { margin-top: 56px; font: 26px/1.5 "JetBrains Mono", "JetBrainsMono Nerd Font", monospace;
+         color: #6aaa72; letter-spacing: .08em; text-align: center; text-shadow: 0 0 10px rgba(57,211,83,.25); }
+  .rd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="room"></div>
+<div class="shade"></div>
+<div id="stage">
+  <div id="rat"></div>
+  <div class="line"><h1>RATLABS</h1></div>
+  <div class="line"><h2>SESSIONS</h2></div>
+  <div class="tag">Unethical science.<br>Undeniable results.</div>
+</div>
+<div class="scan"></div>
+<script src="rat-dots.js"></script>
+<script>
+(function () {
+  // Same settings as the hero (labrat-0.github.io index.html).
+  var PIX = { src: 'pixel-rat.png', width: 600, height: 300, base: 7, density: 10, floor: 0.07,
+              blink: { box: [438, 72, 478, 114] },
+              tail: { amp: 11, dir: [0, 1], poly: [[0, 150], [166, 150], [166, 244], [600, 244], [600, 300], [0, 300]],
+                      path: [[166, 175], [150, 182], [120, 203], [92, 218], [60, 245], [70, 272], [100, 278], [290, 278]] } };
+  var ORIGINAL = ['#000000', '#ffffff'];
+  function gunmetal(x, w) {
+    var g = x.createLinearGradient(0, 0, w, 0);
+    [[0, '#8f928a'], [.35, '#b3b6ae'], [.48, '#ffffff'], [.54, '#c8cbc4'], [.7, '#9a9d95'], [1, '#8f928a']]
+      .forEach(function (st) { g.addColorStop(st[0], st[1]); });
+    return g;
+  }
+  var rat = RatDots.mount('#rat', Object.assign({}, PIX, { color: ORIGINAL, effect: 'wave', shimmer: true, minDot: 1.25 }));
+  document.fonts.load('16px "Press Start 2P"').then(function () {
+    var title = RatDots.text(document.querySelector('h1'),
+      { color: ORIGINAL, ink: gunmetal, dotsPerPx: 3, shimmer: true, sheen: { period: 6000, width: 0.1 } });
+    // SESSIONS in the site's green section-title dots.
+    var sub = RatDots.text(document.querySelector('h2'),
+      { color: ['#04180a', '#5ae070'], ink: '#ffffff', dotsPerPx: 2, shimmer: true });
+    window.__instances = [rat._instance, title.control._instance, sub.control._instance];
+  });
+})();
+</script>
+</body>
+</html>

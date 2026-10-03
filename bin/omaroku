@@ -6,12 +6,15 @@
 #   control    bin/controls/<name>.py   probe <ip> / key <ip> <key>   (TV remote)
 #   encoder    picked once per machine: vaapi (Intel/AMD), nvenc, or x264
 #   audio      an "OmaRoku" null sink; sound goes to TV, laptop, or both
+#   session    bin/session.py: a still RATLABS SESSIONS card instead of a screen
 #   camera     a pinned mpv window (rules in hypr/omaroku.lua); works
 #              with or without casting, e.g. for screen recordings
 #
 #   omaroku status                     JSON for the bar
 #   omaroku discover                   JSON list of TVs from every backend
 #   omaroku mirror|extend <id> [name]  start casting
+#   omaroku session <id> [name]        audio session: your sound on the TV under the
+#                                      RATLABS SESSIONS card; the desktop stays private
 #   omaroku stop
 #   omaroku sound tv|laptop|both       where sound plays (live)
 #   omaroku camera on|off|toggle       camera picture-in-picture, any time
@@ -264,14 +267,14 @@ stop_cast() {
   fi
   # Encoders of a killed backend must not outlive it. wf-recorder can hang
   # on a dead pipe and ignore TERM, so escalate.
-  local pat='^(wf-recorder .* -o |gpu-screen-recorder .* -o /dev/stdout)'
+  local pat='^(wf-recorder .* -o |gpu-screen-recorder .* -o /dev/stdout|ffmpeg .* -i \S*/session-card\.png )'
   pkill -f "$pat" 2>/dev/null
   for _ in 1 2 3 4 5; do pgrep -f "$pat" >/dev/null || break; sleep 0.2; done
   pkill -KILL -f "$pat" 2>/dev/null
   true
 }
 
-start_cast() { # <sink-id> <output> <name>
+start_cast() { # <sink-id> <output> <name>   (output "session": audio session)
   local id="$1" output="$2" name="$3" backend="${1%%:*}" target="${1#*:}"
   [ -x "$BACKENDS/$backend.py" ] || { echo "unknown backend: $backend" >&2; return 2; }
   python3 -c "import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]).is_private else 1)" "$target" ||
@@ -280,9 +283,12 @@ start_cast() { # <sink-id> <output> <name>
   stop_cast
   : >"$LOG"
   audio_setup
-  audio_mode "$(pref sound tv)"
+  local sound; sound=$(pref sound tv)
+  # A session is about the sound: "laptop only" would leave the TV silent.
+  [ "$output" = session ] && [ "$sound" = laptop ] && sound=tv && set_pref sound tv
+  audio_mode "$sound"
   keepawake_start
-  dnd_on
+  [ "$output" = session ] || dnd_on   # nothing on the desktop reaches the TV in a session
   camera_on && camera_apply
   echo "$(remote_for "$target")" >"$STATE_DIR/remote"
   echo "$target" >"$STATE_DIR/target"
@@ -324,6 +330,11 @@ print(json.dumps(out))" | tee "$SINKS"
     # The TV shows workspace 9; pull it over even if it already had windows.
     hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"9\", monitor = \"${OUTPUT}\" }))" >/dev/null
     start_cast "$2" "$OUTPUT" "${3:-$2}"
+    ;;
+  session)
+    [ -n "${2:-}" ] || { echo "usage: omaroku session <sink-id> [name]" >&2; exit 2; }
+    remove_output
+    start_cast "$2" session "${3:-$2}"
     ;;
   stop)
     stop_cast
@@ -389,7 +400,7 @@ print(json.dumps(out))" | tee "$SINKS"
     allow_tv "$ip"
     ;;
   *)
-    sed -n '11,23p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '13,27p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac

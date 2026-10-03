@@ -14,6 +14,7 @@ Roku and most recent Miracast TVs accept a PC. The flow:
 Usage:
   miracast.py discover
   miracast.py cast --ip 192.168.1.50 --output eDP-1 [--name "Roku"]
+  miracast.py cast --ip 192.168.1.50 --output session   audio session, see bin/session.py
 """
 
 import argparse
@@ -240,6 +241,7 @@ def encoder_args(kind, size):
 
 
 VIDEO_PID, AUDIO_PID = 0x1011, 0x1100
+SESSION = "session"   # --output for an audio session (bin/session.py) instead of a screen
 PREFS = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
                      "omaroku", "prefs.json")
 
@@ -311,7 +313,10 @@ class Streamer:
     def start(self):
         kind = os.environ.get("OMAROKU_ENCODER", "x264")
         audio = os.environ.get("OMAROKU_AUDIO", "")
-        if self.output in kms_outputs():
+        if self.output == SESSION:
+            # Audio session: no screen; the still RATLABS SESSIONS card and the sound.
+            rec = [sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "session.py")]
+        elif self.output in kms_outputs():
             # Real screens: gpu-screen-recorder reads the display directly and
             # holds a steady 30 fps. wlr-screencopy (wf-recorder) manages only
             # ~6-10 fps on Hyprland 0.56, which is what made video choppy.
