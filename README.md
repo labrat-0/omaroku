@@ -1,3 +1,14 @@
+<div align="center">
+
+<a href="https://ratlabs.tech"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-banner.svg" alt="RatLabs · OmaRoku" width="100%"></a>
+
+![python](https://img.shields.io/badge/python-own_sender-39d353?style=for-the-badge&labelColor=000000&color=0b130c&logo=python&logoColor=39d353)
+![cast](https://img.shields.io/badge/cast-roku_%C2%B7_miracast-39d353?style=for-the-badge&labelColor=000000&color=0b130c)
+![license](https://img.shields.io/badge/license-MIT-39d353?style=for-the-badge&labelColor=000000&color=0b130c)
+[![ratlabs](https://img.shields.io/badge/ratlabs-lab-39d353?style=for-the-badge&labelColor=000000&color=0b130c)](https://ratlabs.tech)
+
+</div>
+
 # OmaRoku
 
 Cast your Omarchy desktop to a Roku TV, or any TV that accepts Miracast from a
@@ -17,7 +28,7 @@ PC, straight from the bar. No extra app window and no screen picker.
   and comes back on its own when you stop, or if the cast drops
 - Notifications are silenced while casting and restored afterwards
 
-> Private work in progress. Plugins run as unsandboxed code on your machine;
+> Work in progress. Plugins run as unsandboxed code on your machine;
 > read the source before installing.
 
 ## How it works
@@ -217,3 +228,13 @@ volume row only when one answers.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+---
+
+<div align="center">
+
+<a href="https://github.com/labrat-0"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-footer.svg" alt="The impediment to action advances action. What stands in the way becomes the way. Marcus Aurelius" width="100%"></a>
+
+<sub>Built by <a href="https://github.com/labrat-0">Mick Donahue</a> at <a href="https://ratlabs.tech">RatLabs</a> · <a href="https://mickdonahue.io">write-ups</a></sub>
+
+</div>
