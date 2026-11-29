@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://ratlabs.tech"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-banner.svg?v=202611290837" alt="RatLabs · OmaRoku" width="100%"></a>
+<a href="https://ratlabs.tech"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-banner.svg?v=202611290858" alt="RatLabs · OmaRoku" width="100%"></a>
 
 ![python](https://img.shields.io/badge/python-own_sender-24283b?style=for-the-badge&labelColor=1a1b26&color=24283b&logo=python&logoColor=7aa2f7)
 ![cast](https://img.shields.io/badge/cast-roku_%C2%B7_miracast-24283b?style=for-the-badge&labelColor=1a1b26&color=24283b)
@@ -233,7 +233,7 @@ MIT, see [LICENSE](LICENSE).
 
 <div align="center">
 
-<a href="https://github.com/labrat-0"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-footer.svg?v=202611290837" alt="The impediment to action advances action. What stands in the way becomes the way. Marcus Aurelius" width="100%"></a>
+<a href="https://github.com/labrat-0"><img src="https://raw.githubusercontent.com/labrat-0/omaroku/main/.github/ratlabs-footer.svg?v=202611290858" alt="The impediment to action advances action. What stands in the way becomes the way. Marcus Aurelius" width="100%"></a>
 
 <sub>Built by <a href="https://github.com/labrat-0">Mick Donahue</a> at <a href="https://ratlabs.tech">RatLabs</a> · <a href="https://mickdonahue.io">write-ups</a></sub>
 
