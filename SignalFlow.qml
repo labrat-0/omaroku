@@ -1,13 +1,13 @@
 import QtQuick
 import qs.Commons
-
+import qs.Commons as Commons
 // Laptop to TV link drawn as a dot-matrix particle flow: a row of tiny
 // uniform dots whose brightness carries packets moving toward the TV.
 // Idle it is a dim static line, connecting it crawls, live it streams.
 Item {
   id: root
 
-  property color foreground: Color.foreground
+  property color foreground: Commons.Color.foreground
   property color accent: "#a24dff"
   property string fontFamily: Style.font.family
   property string state_: "idle"      // idle | connecting | live

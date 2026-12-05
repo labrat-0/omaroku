@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Shapes
 import qs.Commons
-
+import qs.Commons as Commons
 // The OmaRoku mark: a TV with a streaming stick plugged into its side and
 // cast waves rising from the corner of the screen.
 //
@@ -14,7 +14,7 @@ Item {
   id: root
 
   property real iconSize: Style.font.icon
-  property color color: Color.foreground
+  property color color: Commons.Color.foreground
   property color accent: "#a24dff"
   property bool live: false
   property bool glow: false
