@@ -14,6 +14,8 @@
 Cast your Omarchy desktop to a Roku TV, or any TV that accepts Miracast from a
 PC, straight from the bar. No extra app window and no screen picker.
 
+<p align="center"><img src="preview.png" alt="The OmaRoku panel: cast mode, the TVs found on the network, sound and camera options" width="600"></p>
+
 - **Mirror** the laptop screen, or **extend** onto the TV as a second display
   (workspace 9)
 - **Sound** on the TV only, the laptop only, or both
