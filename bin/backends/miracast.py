@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -I
 """Miracast (Wi-Fi Display over MS-MICE) source for OmaRoku.
 
 Speaks to TVs that advertise _display._tcp on the home network, which is how
@@ -18,7 +18,7 @@ Usage:
 """
 
 import argparse
-import ipaddress
+import importlib.util
 import collections
 import json
 import os
@@ -33,9 +33,22 @@ import time
 
 RTSP_PORT = 7236
 MICE_PORT = 7250
-LOG = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "omaroku.log")
-STATE_DIR = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "omaroku")
+
+# bin/state.py owns the private runtime folder and the preferences file; load
+# it by path (this runs isolated, so the script's folder is not on sys.path).
+_spec = importlib.util.spec_from_file_location(
+    "omaroku_state", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "state.py"))
+STATEPY = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(STATEPY)
+
+STATE_DIR = STATEPY.state_dir(create=True)
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
+LOG = os.path.join(STATE_DIR, "omaroku.log")
+
+# Limits on what the TV and the network may send us.
+RTSP_MAX_BUFFER = 64 * 1024
+RTSP_MAX_HEADERS = 64
+MAX_SINKS = 32
 
 # What we tell the TV we send: 1080p30 H.264 Constrained High, level 4.1,
 # and AAC-LC 48 kHz stereo. The video field layout is copied from what
@@ -50,7 +63,6 @@ def log(msg):
 
 
 def write_state(**state):
-    os.makedirs(STATE_DIR, exist_ok=True)
     state["pid"] = os.getpid()
     state["time"] = int(time.time())
     tmp = STATE_FILE + ".tmp"
@@ -75,18 +87,19 @@ def discover(timeout=5):
         f = line.split(";")
         if len(f) < 9 or f[0] != "=":
             continue
-        name = decode_avahi(f[3])
+        # Everything here came from the network: keep a private IPv4 address,
+        # a valid port and a short printable name, or skip the entry.
+        name = STATEPY.clean_name(decode_avahi(f[3][:512])) or "TV"
         ip, port = f[7], f[8]
-        try:
-            if ipaddress.ip_address(ip).version != 4:
-                continue
-        except ValueError:
+        if not STATEPY.valid_tv_ip(ip) or not port.isdigit() or not 0 < int(port) < 65536:
             continue
         if ip in seen:
             continue
         seen.add(ip)
         sinks.append({"id": "miracast:" + ip, "backend": "miracast",
                       "name": name, "ip": ip, "port": int(port)})
+        if len(sinks) >= MAX_SINKS:
+            break
     return sinks
 
 
@@ -154,38 +167,58 @@ class Rtsp:
         if not chunk:
             raise ConnectionError("TV closed the RTSP connection")
         self.buf += chunk
+        # The TV is a peer on the network, not trusted input: a message that
+        # never ends, a huge body or a malformed first line ends the session.
+        if len(self.buf) > RTSP_MAX_BUFFER:
+            raise ConnectionError("TV sent an oversized RTSP message")
         msgs = []
         while True:
             end = self.buf.find(b"\r\n\r\n")
             if end < 0:
                 break
             head = self.buf[:end].decode("utf-8", "replace").split("\r\n")
+            if len(head) > RTSP_MAX_HEADERS:
+                raise ConnectionError("TV sent too many RTSP headers")
             headers = {}
             for h in head[1:]:
                 if ":" in h:
                     k, v = h.split(":", 1)
-                    headers[k.strip().lower()] = v.strip()
-            length = int(headers.get("content-length", "0"))
+                    headers[k.strip().lower()] = v.strip()[:1024]
+            raw_length = headers.get("content-length", "0")
+            if not raw_length.isdigit() or int(raw_length) > RTSP_MAX_BUFFER:
+                raise ConnectionError("TV sent an invalid Content-Length")
+            length = int(raw_length)
             if len(self.buf) < end + 4 + length:
                 break
             body = self.buf[end + 4:end + 4 + length].decode("utf-8", "replace")
             self.buf = self.buf[end + 4 + length:]
             first = head[0]
-            msg = {"headers": headers, "body": body, "first": first}
+            parts = first.split()
+            msg = {"headers": headers, "body": body, "first": first[:200]}
             if first.startswith("RTSP/"):
+                if len(parts) < 2 or not parts[1].isdigit():
+                    raise ConnectionError("TV sent a malformed RTSP status line")
                 msg["type"] = "response"
-                msg["code"] = int(first.split()[1])
+                msg["code"] = int(parts[1])
             else:
+                if len(parts) < 2:
+                    raise ConnectionError("TV sent a malformed RTSP request line")
                 msg["type"] = "request"
-                msg["method"], msg["uri"] = first.split()[0], first.split()[1]
+                msg["method"], msg["uri"] = parts[0][:32], parts[1][:256]
             log("<< " + first + (f"\n{body.strip()}" if body.strip() else ""))
             msgs.append(msg)
         return msgs
 
 
+def rtp_port_of(value, default=None):
+    """A UDP port the TV asked us to send to; ignore anything unusable."""
+    value = str(value).strip()
+    return int(value) if value.isdigit() and 1024 <= int(value) <= 65534 else default
+
+
 def parse_params(body):
     out = {}
-    for line in body.splitlines():
+    for line in body.splitlines()[:64]:
         if ":" in line:
             k, v = line.split(":", 1)
             out[k.strip()] = v.strip()
@@ -247,18 +280,12 @@ def encoder_args(kind, size):
 
 VIDEO_PID, AUDIO_PID = 0x1011, 0x1100
 SESSION = "session"   # --output for an audio session (bin/session.py) instead of a screen
-PREFS = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
-                     "omaroku", "prefs.json")
 
 
 def read_offset_ms():
     """Audio sync for the TV being cast to (saved per TV name)."""
-    tv = os.environ.get("OMAROKU_TV_KEY", "")
-    try:
-        with open(PREFS) as f:
-            return int((json.load(f).get("sync") or {}).get(tv, 0))
-    except (OSError, ValueError, TypeError, AttributeError):
-        return 0
+    tv = STATEPY.clean_name(os.environ.get("OMAROKU_TV_KEY", ""))
+    return STATEPY.sync_of(STATEPY.prefs_or_empty(), tv)
 
 
 def shift_ts(ts, pts_shift):
@@ -320,7 +347,7 @@ class Streamer:
         audio = os.environ.get("OMAROKU_AUDIO", "")
         if self.output == SESSION:
             # Audio session: no screen; the still RATLABS SESSIONS card and the sound.
-            rec = [sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "session.py")]
+            rec = [sys.executable, "-I", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "session.py")]
         elif self.output in kms_outputs():
             # Real screens: gpu-screen-recorder reads the display directly and
             # holds a steady 30 fps. wlr-screencopy (wf-recorder) manages only
@@ -461,8 +488,8 @@ def cast(ip, output, name):
     write_state(state="connecting", target=ip, name=name, output=output,
                 message="Asking the TV to connect")
 
-    if not ipaddress.ip_address(ip).is_private:
-        raise RuntimeError(f"Refusing to cast to {ip}: not a local network address")
+    if not STATEPY.valid_tv_ip(ip):
+        raise RuntimeError(f"Refusing to cast to {ip}: not a private IPv4 address")
     # Listen only on the address that reaches the TV, never on every
     # interface (VPN, docker, a second network).
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -538,13 +565,14 @@ def cast(ip, output, name):
                 continue
             for msg in rtsp.read_messages():
                 if msg["type"] == "response":
-                    step = pending.pop(int(msg["headers"].get("cseq", "-1")), None)
+                    cseq_raw = msg["headers"].get("cseq", "")
+                    step = pending.pop(int(cseq_raw), None) if cseq_raw.isdigit() else None
                     if msg["code"] != 200:
                         raise RuntimeError(f"TV refused {step}: {msg['first']}")
                     if step == "M3":
                         p = parse_params(msg["body"])
                         ports = p.get("wfd_client_rtp_ports", "").split()
-                        rtp_port = int(ports[1]) if len(ports) > 1 else 1028
+                        rtp_port = rtp_port_of(ports[1], 1028) if len(ports) > 1 else 1028
                         body = (f"wfd_video_formats: {VIDEO_FORMATS}\r\n"
                                 f"wfd_audio_codecs: {AUDIO_CODECS}\r\n"
                                 f"wfd_presentation_URL: rtsp://{local_ip}:{RTSP_PORT}/wfd1.0/streamid=0 none\r\n"
@@ -555,7 +583,9 @@ def cast(ip, output, name):
                                                   "wfd_trigger_method: SETUP\r\n")] = "M5"
                     continue
 
-                method, cseq = msg["method"], msg["headers"].get("cseq", "0")
+                method = msg["method"]
+                cseq = msg["headers"].get("cseq", "0")
+                cseq = cseq if cseq.isdigit() else "0"
                 if method == "OPTIONS":
                     rtsp.send_response(cseq, {"Public": "org.wfa.wfd1.0, SETUP, TEARDOWN, PLAY, PAUSE, GET_PARAMETER, SET_PARAMETER"})
                     pending[rtsp.send_request(
@@ -565,7 +595,7 @@ def cast(ip, output, name):
                     transport = msg["headers"].get("transport", "")
                     for part in transport.split(";"):
                         if part.startswith("client_port="):
-                            rtp_port = int(part.split("=")[1].split("-")[0])
+                            rtp_port = rtp_port_of(part.split("=", 1)[1].split("-")[0], rtp_port)
                     rtsp.send_response(cseq, {
                         "Session": f"{session};timeout=30",
                         "Transport": f"RTP/AVP/UDP;unicast;client_port={rtp_port}-{rtp_port + 1};server_port={server_port}-{server_port + 1}",
@@ -617,6 +647,10 @@ def main():
         print(json.dumps(discover()))
         return 0
 
+    a.name = STATEPY.clean_name(a.name)
+    if not (a.output == SESSION or (a.output.replace("-", "").replace("_", "").isalnum() and len(a.output) <= 32)):
+        print("invalid output name", file=sys.stderr)
+        return 2
     try:
         cast(a.ip, a.output, a.name or a.ip)
         write_state(state="idle", message="Stopped")

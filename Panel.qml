@@ -55,7 +55,7 @@ Panel {
   readonly property var modeInfo: ({
     mirror:  { glyph: "󰍹", title: "Mode: mirror", subtitle: "TV shows this screen", verb: "Mirror to " },
     extend:  { glyph: "󰍺", title: "Mode: extend", subtitle: "TV becomes a second display to the right", verb: "Extend to " },
-    session: { glyph: "󰎈", title: "Mode: RATLABS session",
+    session: { glyph: "󰎈", title: "Mode: audio session",
                subtitle: "Your sound on the TV; the screen stays private", verb: "Session on " }
   })
 
@@ -75,7 +75,7 @@ Panel {
 
   readonly property string statusText: {
     if (!installed) return "Needs wf-recorder, ffmpeg and avahi"
-    if (casting) return (session ? "RATLABS session on " : (extended ? "Extending to " : "Mirroring to ")) + castName
+    if (casting) return (session ? "Audio session on " : (extended ? "Extending to " : "Mirroring to ")) + castName
     if (connecting) return castMessage !== "" ? castMessage + "…" : "Connecting…"
     if (castState === "error" && castMessage !== "") return castMessage
     return "Not casting"
@@ -116,7 +116,7 @@ Panel {
       out.push({ section: "CAST", key: "mode", glyph: mi.glyph, title: mi.title, subtitle: mi.subtitle + "  (m / e / v)",
                  buttons: [{ key: "mode-mirror", glyph: modeInfo.mirror.glyph, tip: "Mirror", on: castMode === "mirror" },
                            { key: "mode-extend", glyph: modeInfo.extend.glyph, tip: "Extend", on: castMode === "extend" },
-                           { key: "mode-session", glyph: modeInfo.session.glyph, tip: "RATLABS session", on: castMode === "session" }] })
+                           { key: "mode-session", glyph: modeInfo.session.glyph, tip: "Audio session", on: castMode === "session" }] })
       for (var i = 0; i < sinks.length; i++)
         out.push({ section: "CAST", key: "cast", sink: sinks[i], glyph: castMode === "session" ? "󰎈" : "󰄘",
                    title: sinks[i].name, subtitle: mi.verb + sinks[i].ip })
@@ -152,22 +152,35 @@ Panel {
   readonly property var chips: {
     var out = []
     if (encoder !== "") out.push({ text: encoderLabels[encoder] || encoder, hot: false })
-    if (session) out.push({ text: "RATLABS SESSIONS", hot: true })
+    if (session) out.push({ text: "audio session", hot: true })
     out.push({ text: "1080p · 30 fps", hot: casting })
     out.push({ text: "sound: " + (soundLabels[sound] || sound), hot: false })
     if (sync !== 0) out.push({ text: "sync " + (sync > 0 ? "+" : "") + sync + " ms", hot: false })
     if (camera === "on") out.push({ text: "camera on", hot: true })
     if (screenOff) out.push({ text: "TV only", hot: true })
-    if (extended) out.push({ text: "workspace 9", hot: casting })
+    if (extended) out.push({ text: "workspace " + extendWorkspace, hot: casting })
     return out
   }
 
   function runHelper(args) {
-    Quickshell.execDetached(["env", "OMAROKU_MODE=" + extendModeSetting, helper].concat(args))
+    Quickshell.execDetached(["env", "OMAROKU_MODE=" + extendModeSetting, "OMAROKU_WORKSPACE=" + extendWorkspace,
+                             "OMAROKU_CARD=" + sessionCardSetting, helper].concat(args))
     statusDelay.restart()
   }
 
-  readonly property string extendModeSetting: String(setting("extendMode", "1920x1080@60"))
+  // Settings are checked here and again by the helper before they are used.
+  readonly property string extendModeSetting: {
+    var v = String(setting("extendMode", "1920x1080@60"))
+    return /^\d{3,5}x\d{3,5}@\d{2,3}(\.\d{1,3})?$/.test(v) ? v : "1920x1080@60"
+  }
+  readonly property int extendWorkspace: {
+    var n = Math.round(Number(setting("extendWorkspace", 9)))
+    return isFinite(n) && n >= 1 && n <= 99 ? n : 9
+  }
+  readonly property string sessionCardSetting: {
+    var v = String(setting("sessionCard", ""))
+    return /^\/[^\n\r]{1,400}\.(png|jpe?g)$/i.test(v) ? v : ""
+  }
 
   function refresh() {
     if (!statusProc.running) statusProc.running = true
@@ -253,7 +266,8 @@ Panel {
     else if (action.key !== "") activate(action.key, action)
   }
 
-  implicitWidth: button.implicitWidth
+  // On a vertical bar the slot is the bar's width; BarIconButton sizes the rest.
+  implicitWidth: bar && bar.vertical ? bar.barSize : button.implicitWidth
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) {

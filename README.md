@@ -17,21 +17,22 @@ PC, straight from the bar. No extra app window and no screen picker.
 <p align="center"><img src="preview.png" alt="The OmaRoku panel: cast mode, the TVs found on the network, sound and camera options" width="600"></p>
 
 - **Mirror** the laptop screen, or **extend** onto the TV as a second display
-  (workspace 9)
+  (workspace 9 by default)
 - **Sound** on the TV only, the laptop only, or both
 - **TV volume and mute** from the panel (Roku, over the local network)
 - **Audio sync** control with a built-in flash-and-beep test
 - **Camera overlay**: your webcam pinned in a bottom corner, for casts or
   screen recordings, with or without a TV
-- **RATLABS session**: send just your sound to the TV, under a full-screen
-  RATLABS SESSIONS card (the ratlabs.tech dot-matrix rat and wordmark in the
-  lab). Your desktop never leaves the laptop
+- **Audio session**: send just your sound to the TV, under a full-screen
+  title card (the built-in RatLabs card, or any image you choose). Your
+  desktop never leaves the laptop
 - **Laptop screen off**: go TV-only while casting; the laptop panel goes dark
   and comes back on its own when you stop, or if the cast drops
 - Notifications are silenced while casting and restored afterwards
 
-> Work in progress. Plugins run as unsandboxed code on your machine;
-> read the source before installing.
+> Plugins run as unsandboxed code on your machine; read the source before
+> installing. What OmaRoku runs and writes is listed under
+> [What it runs and writes](#what-it-runs-and-writes).
 
 ## How it works
 
@@ -62,18 +63,12 @@ enabled for the volume buttons.
 ## Install
 
 ```
-git clone <this repo> ~/repos/omaroku
-ln -s ~/repos/omaroku ~/.config/omarchy/plugins/io.github.labrat-0.omaroku
-omarchy-shell shell rescanPlugins
-omarchy plugin enable io.github.labrat-0.omaroku
+omarchy plugin add https://github.com/labrat-0/omaroku.git --enable
 ```
 
-Then add the window and workspace rules to Hyprland:
-
-```
-cp ~/repos/omaroku/hypr/omaroku.lua ~/.config/hypr/omaroku.lua
-echo 'require("hypr.omaroku")' >> ~/.config/hypr/hyprland.lua
-```
+Nothing in your Hyprland config needs editing: the camera window's placement
+rules are added to the running Hyprland when the camera opens, and a config
+reload simply drops them until next time.
 
 If you use ufw, the first cast to each TV asks for your password once to
 allow that TV's address (and only that address) to reach TCP 7236.
@@ -81,23 +76,24 @@ allow that TV's address (and only that address) to reach TCP 7236.
 ## Remove
 
 ```
-~/repos/omaroku/bin/omaroku stop
-omarchy plugin disable io.github.labrat-0.omaroku
-rm ~/.config/omarchy/plugins/io.github.labrat-0.omaroku
-rm ~/.config/hypr/omaroku.lua   # and delete the require line from hyprland.lua
-rm -rf ~/.local/state/omaroku ~/.cache/omaroku.log
+~/.config/omarchy/plugins/io.github.labrat-0.omaroku/bin/omaroku stop
+omarchy plugin remove io.github.labrat-0.omaroku
+rm -rf ~/.local/state/omaroku
 ```
+
+The runtime folder (`$XDG_RUNTIME_DIR/omaroku`, cast state and the log) is
+cleared by the system when you log out.
 
 Firewall rules the plugin added carry the comment `omaroku miracast`
 (`sudo ufw status numbered` to find and delete them).
 
 ## Use
 
-Open **OmaRoku** in the bar, pick mirror, extend or RATLABS session, then pick a TV.
+Open **OmaRoku** in the bar, pick mirror, extend or audio session, then pick a TV.
 
 | Key | Action |
 |---|---|
-| `m` / `e` / `v` | Mirror / extend / RATLABS session mode |
+| `m` / `e` / `v` | Mirror / extend / audio session mode |
 | `a` | Cycle sound: TV only, laptop only, both |
 | `c` | Camera on or off |
 | `l` | Laptop screen off / on (while casting) |
@@ -118,10 +114,19 @@ bin/omaroku screen off|on|toggle      bin/omaroku remote VolumeUp|VolumeDown|Vol
 
 ### Settings
 
-Kept in `~/.local/state/omaroku/prefs.json`: `sound`, `camera`, `corner`,
-per-TV `sync`, optional `encoder` (`auto`, `vaapi`, `nvenc`, `x264`) and
-`camera_device` (default `/dev/video0`). The extended display mode is a
-plugin setting in `shell.json` (`extendMode`, default `1920x1080@60`).
+Plugin settings, in the bar's settings or `shell.json`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `extendMode` | `1920x1080@60` | Mode of the virtual display in extend (`WIDTHxHEIGHT@HZ`) |
+| `extendWorkspace` | `9` | Workspace the TV shows when extending |
+| `sessionCard` | blank | Absolute path to a PNG or JPEG shown during an audio session |
+| `refreshIntervalSec` | `5` | How often the panel refreshes while open or casting |
+
+Panel choices are remembered in `~/.local/state/omaroku/prefs.json`: `sound`,
+`camera`, `corner`, per-TV `sync`, and optionally `encoder` (`auto`, `vaapi`,
+`nvenc`, `x264`) and `camera_device` (`/dev/videoN`, default `/dev/video0`).
+Values outside those are ignored.
 
 ### Laptop screen off
 
@@ -132,13 +137,12 @@ off` powers off every display, which would freeze the TV. The previous
 brightness is restored when you toggle back, when casting stops, or by a small
 watchdog if the cast process dies; the brightness keys work at any time.
 
-### RATLABS session
+### Audio session
 
-A session casts sound, not the screen. The TV shows a still 1080p card,
-`assets/session/session-card.png`, drawn the way the ratlabs.tech hero draws
-itself: the lab room with the site's grade, vignette and scanlines, the
-dot-matrix pixel rat, dot-matrix RATLABS and SESSIONS, and the site's tagline.
-`bin/session.py` streams that card with your sound. A still costs almost nothing
+A session casts sound, not the screen. The TV shows a still 1080p card: your
+own image if `sessionCard` points at one, otherwise the built-in
+`assets/session/session-card.png` (the RatLabs lab with the dot-matrix pixel
+rat and wordmark). `bin/session.py` streams that card with your sound. A still costs almost nothing
 to encode (about a third of one core with VA-API), so the sound always keeps
 up.
 
@@ -146,7 +150,7 @@ Sound follows the **Sound** option as usual; *laptop only* is switched to *TV
 only* for a session, since the point is the TV. Notifications are left alone,
 because nothing from the desktop reaches the TV.
 
-To change the card, edit `assets/session/stage.html` and capture it again
+To redraw the built-in card, edit `assets/session/stage.html` and capture it again
 (needs Chromium; a few seconds). It renders with a copy of the site's
 `rat-dots.js` and the bundled Press Start 2P font:
 
@@ -163,14 +167,38 @@ value is saved **per TV** (by the name it advertises) and applied whenever you
 cast to that TV again. The sound path never carries pure digital silence, so the TV's amplifier
 does not power down between sounds.
 
+## What it runs and writes
+
+- **Runs:** `avahi-browse` (discovery), `gpu-screen-recorder` or `wf-recorder`
+  and `ffmpeg` (capture and remux), `mpv` (camera and sync test), `pactl`
+  (the OmaRoku audio sink), `brightnessctl` (laptop screen off), `hyprctl`
+  (the extend display, workspace move, camera window rules) and
+  `omarchy-shell` (do-not-disturb). Values from the TV, the network or your
+  settings are checked before they reach any of these.
+- **Privilege:** only `pkexec ufw allow proto tcp from <tv-ip> to any port
+  7236`, the first time you cast to a TV, and only if ufw is enabled. The
+  address must be a private IPv4 address; anything else is refused before
+  pkexec is reached.
+- **Writes:** `~/.local/state/omaroku/prefs.json` (through `bin/state.py`,
+  which opens every directory on the way with `O_NOFOLLOW`, checks ownership,
+  caps the size, and replaces the file atomically through the verified
+  directory), and the private runtime folder `$XDG_RUNTIME_DIR/omaroku`
+  (created `0700`, verified as owned by you; there is no `/tmp` fallback).
+- **Network:** Avahi discovery, Miracast to the chosen TV, and Roku's local
+  control port (8060) for volume. Nothing goes beyond your network.
+- **Does not** install packages, edit your configs, or start services.
+
 ## Security
 
-- Discovery and casting stay on the local network. Casting to a non-private
-  address is refused.
+- Discovery and casting stay on the local network. Casting to anything but a
+  private IPv4 address is refused.
+- Everything a TV sends is treated as untrusted: names are stripped to short
+  printable text, ports and addresses are checked, RTSP messages are capped in
+  size and headers, and Roku replies are size-limited.
 - The sender listens only on the address that reaches the TV, only while a
   cast is connecting, and accepts the connection only from the chosen TV.
 - With ufw, only the TV's own address is allowed to TCP 7236.
-- Logs and settings are owner-only (`umask 077`).
+- Logs and settings are owner-only (`umask 077`, `0700` folders).
 - **The stream is not encrypted.** Miracast's only protection is HDCP, which
   needs licensed keys. Anyone who can capture traffic on your Wi-Fi could
   record it. Use a network you trust.
@@ -192,12 +220,13 @@ manifest.json         plugin manifest
 Panel.qml             bar button and panel
 OmaRokuIcon.qml       the drawn TV-and-stick mark (neon glow, live pulse)
 SignalFlow.qml        laptop-to-TV dot-matrix particle flow in the panel
-bin/omaroku           helper: process lifetime, audio, camera, firewall, prefs
+bin/omaroku           helper: process lifetime, audio, camera, firewall
+bin/state.py          status for the panel, prefs, runtime folder, input checks
 bin/backends/*.py     transports (miracast.py: discovery + sender)
 bin/controls/*.py     TV remotes (roku.py: ECP volume and power)
-hypr/omaroku.lua      Hyprland window and workspace rules
 assets/sync-test.mp4  flash and beep clip for audio sync
-bin/session.py        RATLABS session stream: the still card and your sound
+bin/session.py        audio session stream: the still card and your sound
+tools/check_omaroku.py  tests for the parsers and input checks
 assets/session/       the card (session-card.png) and what draws it:
                       stage.html, render.mjs, rat-dots.js, the lab still,
                       the pixel rat, Press Start 2P (OFL)
@@ -217,7 +246,8 @@ is a new file, not a change to the panel or the helper.
   stopped (SIGTERM), writing progress to `$XDG_RUNTIME_DIR/omaroku/state.json`
   (`state`: `connecting`, `streaming`, `error`, `idle`; `message`; `pid`). It
   reads `OMAROKU_ENCODER`, `OMAROKU_AUDIO` (the audio source to capture),
-  `OMAROKU_TV_KEY` and `OMAROKU_RENDER_NODE` from the environment.
+  `OMAROKU_TV_KEY`, `OMAROKU_RENDER_NODE` and `OMAROKU_CARD` from the
+  environment. Treat everything the TV sends as untrusted, as `miracast.py` does.
 
 **Remotes** live in `bin/controls/<name>.py`:
 

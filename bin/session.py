@@ -1,19 +1,20 @@
-#!/usr/bin/env python3
-"""RATLABS SESSIONS: sound to the TV under a still title card instead of the desktop.
+#!/usr/bin/env -S python3 -I
+"""Audio session: sound to the TV under a still title card instead of the desktop.
 
 Writes one MPEG-TS stream (H.264 + AAC) to stdout, for the Miracast backend to
 send in place of a screen capture:
 
-  picture   assets/session/session-card.png, the lab with the dot-matrix rat and
-            RATLABS SESSIONS (recorded once from stage.html by render.mjs),
-            decoded once and repeated at 30 fps on the wall clock
+  picture   the card: OMAROKU_CARD if it names a readable PNG or JPEG, otherwise
+            the built-in assets/session/session-card.png (the RatLabs lab with the
+            dot-matrix rat, recorded once from stage.html by render.mjs), decoded
+            once and repeated at 30 fps on the wall clock
   sound     the OmaRoku sink's monitor, same as a normal cast
 
 Nothing is drawn on the laptop and nothing from the desktop is captured. A still
 picture costs next to nothing to encode, so the sound always has room.
 
 Env (set by bin/omaroku): OMAROKU_AUDIO (pulse source), OMAROKU_ENCODER (vaapi|nvenc|x264),
-OMAROKU_RENDER_NODE.
+OMAROKU_RENDER_NODE, OMAROKU_CARD (optional image path).
 """
 
 import os
@@ -22,6 +23,20 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 CARD = os.path.join(HERE, "..", "assets", "session", "session-card.png")
 FPS = 30
+CARD_MAX = 20 * 1024 * 1024
+
+
+def card_path():
+    """The user's card if it is a plain, readable PNG/JPEG file; else the built-in one."""
+    custom = os.environ.get("OMAROKU_CARD", "")
+    if custom.startswith("/") and custom.lower().endswith((".png", ".jpg", ".jpeg")) and "\n" not in custom:
+        try:
+            st = os.stat(custom)
+            if os.path.isfile(custom) and 0 < st.st_size <= CARD_MAX and os.access(custom, os.R_OK):
+                return custom
+        except OSError:
+            pass
+    return CARD
 
 
 def video_args(kind):
@@ -40,7 +55,11 @@ def video_args(kind):
 
 def main():
     source = os.environ.get("OMAROKU_AUDIO") or "omaroku.monitor"
+    if not source.replace(".", "").replace("_", "").replace("-", "").isalnum():
+        source = "omaroku.monitor"
     kind = os.environ.get("OMAROKU_ENCODER", "x264")
+    if kind not in ("vaapi", "nvenc", "x264"):
+        kind = "x264"
     venc, tail = video_args(kind)
     hw = []
     if kind == "vaapi":
@@ -52,7 +71,7 @@ def main():
              "[1:a]aresample=48000:async=1:first_pts=0,aformat=sample_rates=48000:channel_layouts=stereo,"
              "asetpts=N/SR/TB[a]")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin"] + hw + [
-        "-i", CARD,
+        "-i", card_path(),
         "-thread_queue_size", "1024", "-f", "pulse", "-i", source,
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
         "-fps_mode", "cfr", "-r", str(FPS)] + venc + [

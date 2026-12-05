@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.labrat-0.omaroku",
   "name": "OmaRoku",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "author": "mick 'labrat' donahue",
   "license": "MIT",
-  "description": "Cast the desktop to a Roku or other Miracast TV: mirror or extend, a RATLABS audio session (your sound under a title card), TV volume, audio sync and a camera overlay.",
+  "description": "Cast the desktop to a Roku or other Miracast TV from the bar: mirror or extend, an audio session (your sound on the TV under a still title card, the screen stays private), Roku TV volume, audio sync with a flash-and-beep test, and a webcam corner overlay.",
   "kinds": [
     "bar-widget"
   ],
@@ -20,13 +20,15 @@
     "defaultSection": "right",
     "defaults": {
       "extendMode": "1920x1080@60",
-      "refreshIntervalSec": 5
+      "refreshIntervalSec": 5,
+      "extendWorkspace": 9,
+      "sessionCard": ""
     },
     "schema": [
       {
         "key": "extendMode",
         "type": "string",
-        "label": "Extended display mode (WxH@Hz)",
+        "label": "Extended display mode (WIDTHxHEIGHT@HZ)",
         "defaultValue": "1920x1080@60"
       },
       {
@@ -37,6 +39,21 @@
         "max": 60,
         "step": 1,
         "defaultValue": 5
+      },
+      {
+        "key": "extendWorkspace",
+        "type": "integer",
+        "label": "Workspace shown on the TV when extending",
+        "min": 1,
+        "max": 10,
+        "step": 1,
+        "defaultValue": 9
+      },
+      {
+        "key": "sessionCard",
+        "type": "string",
+        "label": "Audio session card image (absolute path to a PNG or JPEG; blank = built-in)",
+        "defaultValue": ""
       }
     ]
   }

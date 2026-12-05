@@ -6,15 +6,20 @@
 #   control    bin/controls/<name>.py   probe <ip> / key <ip> <key>   (TV remote)
 #   encoder    picked once per machine: vaapi (Intel/AMD), nvenc, or x264
 #   audio      an "OmaRoku" null sink; sound goes to TV, laptop, or both
-#   session    bin/session.py: a still RATLABS SESSIONS card instead of a screen
-#   camera     a pinned mpv window (rules in hypr/omaroku.lua); works
-#              with or without casting, e.g. for screen recordings
+#   session    bin/session.py: a still title card instead of the screen
+#   camera     a pinned mpv window, placed by window rules this script adds
+#              to Hyprland at runtime; works with or without casting
+#
+# State: bin/state.py owns the private runtime folder ($XDG_RUNTIME_DIR/omaroku,
+# 0700, no /tmp fallback) and the preferences file, which it reads and writes
+# through verified directory descriptors. Everything a TV or the network sends
+# (addresses, names, ports) is checked before it reaches a command.
 #
 #   omaroku status                     JSON for the bar
 #   omaroku discover                   JSON list of TVs from every backend
 #   omaroku mirror|extend <id> [name]  start casting
-#   omaroku session <id> [name]        audio session: your sound on the TV under the
-#                                      RATLABS SESSIONS card; the desktop stays private
+#   omaroku session <id> [name]        audio session: your sound on the TV under a
+#                                      still title card; the desktop stays private
 #   omaroku stop
 #   omaroku sound tv|laptop|both       where sound plays (live)
 #   omaroku camera on|off|toggle       camera picture-in-picture, any time
@@ -31,39 +36,34 @@ umask 077   # logs, prefs and state are private to this user
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 BACKENDS="$HERE/backends"
 CONTROLS="$HERE/controls"
+STATEPY=(python3 -I -S "$HERE/state.py")
 OUTPUT="TVCAST"
+# Settings arrive from the panel as environment; each is checked here before
+# it can reach Hyprland or a file name.
 MODE="${OMAROKU_MODE:-1920x1080@60}"
+[[ "$MODE" =~ ^[0-9]{3,5}x[0-9]{3,5}@[0-9]{2,3}(\.[0-9]{1,3})?$ ]] || MODE="1920x1080@60"
+WORKSPACE="${OMAROKU_WORKSPACE:-9}"
+[[ "$WORKSPACE" =~ ^[1-9][0-9]?$ ]] || WORKSPACE=9
 TAG="omaroku miracast"
-STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/omaroku"
+STATE_DIR="$("${STATEPY[@]}" statedir)" || { echo "omaroku: no private runtime directory" >&2; exit 1; }
 STATE="$STATE_DIR/state.json"
 SINKS="$STATE_DIR/sinks.json"
-PREFS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omaroku"
-PREFS="$PREFS_DIR/prefs.json"
-LOG="${XDG_CACHE_HOME:-$HOME/.cache}/omaroku.log"
+LOG="$STATE_DIR/omaroku.log"
 CAST_SINK="omaroku"
-mkdir -p "$STATE_DIR" "$PREFS_DIR"
 
 json_get() { # <file> <key> [default]
-  python3 -c "import json,sys
+  python3 -I -S -c "import json,sys
 try: print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))
 except Exception: print(sys.argv[3])" "$1" "$2" "${3:-}"
 }
-pref() { json_get "$PREFS" "$1" "$2"; }
-set_pref() { # atomic, so a status read never sees a half-written file
-  python3 -c "import json,os,sys
-p=sys.argv[1]
-try: d=json.load(open(p))
-except Exception: d={}
-d[sys.argv[2]]=sys.argv[3]
-t=p+'.tmp'
-json.dump(d, open(t,'w')); os.replace(t, p)" "$PREFS" "$1" "$2"
-}
+pref() { "${STATEPY[@]}" pref "$1" "$2"; }
+set_pref() { "${STATEPY[@]}" setpref "$1" "$2"; }
 
 extended() { hyprctl monitors -j 2>/dev/null | grep -q "\"name\": \"${OUTPUT}\""; }
 laptop_output() {
-  hyprctl monitors -j 2>/dev/null | python3 -c "
+  hyprctl monitors -j 2>/dev/null | python3 -I -S -c "
 import sys, json
-ms = [m for m in json.load(sys.stdin) if m['name'] != '$OUTPUT']
+ms = [m for m in json.load(sys.stdin) if m['name'] != 'TVCAST']
 f = [m for m in ms if m.get('focused')] or ms
 print(f[0]['name'] if f else 'eDP-1')"
 }
@@ -153,13 +153,29 @@ audio_teardown() {
 
 # ------------------------------------------------------------------- camera
 camera_on() { [ "$(pref camera off)" = on ]; }
+# Window rules for the camera, added to the running Hyprland instead of the
+# user's config. They are named, so applying them again replaces them, and a
+# config reload simply drops them until the camera is next opened.
+camera_rules() {
+  local lua="" corner x ext monitor
+  for corner in br bl; do
+    [ "$corner" = br ] && x='(monitor_w-window_w-24)' || x='24'
+    for ext in "" "-ext"; do
+      [ -n "$ext" ] && monitor=", monitor = \"$OUTPUT\"" || monitor=""
+      lua+="hl.window_rule({ name = \"omaroku-cam-$corner$ext\", match = { class = \"^omaroku-cam-$corner$ext\$\" }, float = true, pin = true, no_focus = true, keep_aspect_ratio = true, border_size = 0, opacity = \"1 1\", size = { \"(monitor_w*0.22)\", \"(monitor_w*0.22*9/16)\" }, move = { \"$x\", \"(monitor_h-window_h-24)\" }$monitor })
+"
+    done
+  done
+  hyprctl eval "$lua" >/dev/null 2>&1
+}
 camera_stop() { pkill -f "^mpv .*--wayland-app-id=omaroku-cam" 2>/dev/null; true; }
 # (Re)open the camera window per prefs; follows the TV display when extended.
 camera_apply() {
   camera_stop
   camera_on || return 0
   local dev; dev=$(pref camera_device /dev/video0)
-  [ -e "$dev" ] || return 0
+  [[ "$dev" =~ ^/dev/video[0-9]{1,3}$ ]] && [ -c "$dev" ] || return 0
+  camera_rules
   local corner; corner=$(pref corner br)
   local class="omaroku-cam-$corner"
   extended && class="$class-ext"
@@ -232,6 +248,7 @@ firewall_ok() { # [ip]
   grep -qF "tcp 7236 0.0.0.0/0 any ${ip} in" /etc/ufw/user.rules 2>/dev/null
 }
 allow_tv() { # <ip>: one password prompt the first time a TV is used
+  "${STATEPY[@]}" tvip "$1" || return 2   # only a private IPv4 address reaches pkexec
   firewall_ok "$1" && return 0
   pkexec ufw allow proto tcp from "$1" to any port 7236 comment "$TAG"
 }
@@ -275,10 +292,13 @@ stop_cast() {
 }
 
 start_cast() { # <sink-id> <output> <name>   (output "session": audio session)
-  local id="$1" output="$2" name="$3" backend="${1%%:*}" target="${1#*:}"
-  [ -x "$BACKENDS/$backend.py" ] || { echo "unknown backend: $backend" >&2; return 2; }
-  python3 -c "import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]).is_private else 1)" "$target" ||
-    { echo "refusing to cast to non-local address $target" >&2; return 2; }
+  local id="$1" output="$2" backend="${1%%:*}" target="${1#*:}" name
+  # The name came from the TV over the network: printable, 64 characters.
+  name=$(printf '%s' "$3" | tr -d '\000-\037\177' | cut -c1-64)
+  [[ "$backend" =~ ^[a-z0-9]{1,32}$ ]] && [ -x "$BACKENDS/$backend.py" ] ||
+    { echo "unknown backend: $backend" >&2; return 2; }
+  "${STATEPY[@]}" tvip "$target" ||
+    { echo "refusing to cast to $target: not a private IPv4 address" >&2; return 2; }
   allow_tv "$target" || { echo "firewall permission for $target was not granted" >&2; return 1; }
   stop_cast
   : >"$LOG"
@@ -293,8 +313,10 @@ start_cast() { # <sink-id> <output> <name>   (output "session": audio session)
   echo "$(remote_for "$target")" >"$STATE_DIR/remote"
   echo "$target" >"$STATE_DIR/target"
   printf '%s' "$name" >"$STATE_DIR/tvkey"
+  local card="${OMAROKU_CARD:-}"
+  [[ "$card" =~ ^/[^[:cntrl:]]{1,400}\.(png|jpg|jpeg|PNG|JPG|JPEG)$ ]] && [ -f "$card" ] || card=""
   OMAROKU_ENCODER="$(encoder)" OMAROKU_AUDIO="${CAST_SINK}.monitor" \
-    OMAROKU_TV_KEY="$name" OMAROKU_RENDER_NODE="$(render_node)" \
+    OMAROKU_TV_KEY="$name" OMAROKU_RENDER_NODE="$(render_node)" OMAROKU_CARD="$card" \
     setsid -f "$BACKENDS/$backend.py" cast --ip "$target" --output "$output" --name "$name" >>"$LOG" 2>&1
 }
 
@@ -327,8 +349,8 @@ print(json.dumps(out))" | tee "$SINKS"
       hyprctl eval "hl.monitor({ output = \"${OUTPUT}\", mode = \"${MODE}\", position = \"auto-right\", scale = 1 })" >/dev/null
     fi
     : >"$STATE_DIR/extended"   # lets status skip asking Hyprland
-    # The TV shows workspace 9; pull it over even if it already had windows.
-    hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"9\", monitor = \"${OUTPUT}\" }))" >/dev/null
+    # The TV shows one workspace (9 unless set); pull it over even if it had windows.
+    hyprctl eval "hl.dispatch(hl.dsp.workspace.move({ workspace = \"${WORKSPACE}\", monitor = \"${OUTPUT}\" }))" >/dev/null
     start_cast "$2" "$OUTPUT" "${3:-$2}"
     ;;
   session)
@@ -388,7 +410,8 @@ print(json.dumps(out))" | tee "$SINKS"
     ;;
   remote)
     ctl=$(cat "$STATE_DIR/remote" 2>/dev/null); target=$(cat "$STATE_DIR/target" 2>/dev/null)
-    [ -n "$ctl" ] && [ -n "$target" ] || { echo "no remote control for this TV" >&2; exit 1; }
+    [[ "$ctl" =~ ^[a-z0-9]{1,32}$ ]] && [ -x "$CONTROLS/$ctl.py" ] && "${STATEPY[@]}" tvip "$target" ||
+      { echo "no remote control for this TV" >&2; exit 1; }
     "$CONTROLS/$ctl.py" key "$target" "${2:?key}"
     ;;
   encoder)
@@ -396,11 +419,11 @@ print(json.dumps(out))" | tee "$SINKS"
     ;;
   firewall)
     ip="${2:-$(cat "$STATE_DIR/target" 2>/dev/null)}"
-    [ -n "$ip" ] || { echo "usage: omaroku firewall <tv-ip>" >&2; exit 2; }
+    "${STATEPY[@]}" tvip "$ip" || { echo "usage: omaroku firewall <private-ipv4-of-the-tv>" >&2; exit 2; }
     allow_tv "$ip"
     ;;
   *)
-    sed -n '13,27p' "$0" | sed 's/^# \{0,1\}//' >&2
+    awk '/^#   omaroku status/,/^#   omaroku firewall/' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac
