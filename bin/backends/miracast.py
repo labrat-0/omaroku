@@ -73,10 +73,15 @@ def discover(timeout=5):
     seen, sinks = set(), []
     for line in out.splitlines():
         f = line.split(";")
-        if len(f) < 9 or f[0] != "=" or f[2] != "IPv4":
+        if len(f) < 9 or f[0] != "=":
             continue
         name = decode_avahi(f[3])
         ip, port = f[7], f[8]
+        try:
+            if ipaddress.ip_address(ip).version != 4:
+                continue
+        except ValueError:
+            continue
         if ip in seen:
             continue
         seen.add(ip)
