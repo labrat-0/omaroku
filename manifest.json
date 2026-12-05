@@ -5,7 +5,7 @@
   "version": "0.2.0",
   "author": "mick 'labrat' donahue",
   "license": "MIT",
-  "description": "Cast the desktop to a Roku or other Miracast TV from the bar: mirror or extend, an audio session (your sound on the TV under a still title card, the screen stays private), Roku TV volume, audio sync with a flash-and-beep test, and a webcam corner overlay.",
+  "description": "Roku TV volume from the bar, an audio-only session (your sound on the TV, the screen stays private), a flash-and-beep audio sync test and a borderless webcam corner, on top of casting: mirror or extend the desktop to a Roku or any Miracast TV.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "OmaRoku",
-    "description": "Mirror or extend the screen to a Roku or Miracast TV from the bar.",
+    "description": "Cast to a Roku or Miracast TV, with Roku volume, audio-only sessions and sync.",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",

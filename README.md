@@ -11,8 +11,10 @@
 
 # OmaRoku
 
-Cast your Omarchy desktop to a Roku TV, or any TV that accepts Miracast from a
-PC, straight from the bar. No extra app window and no screen picker.
+Your Roku TV's volume from the bar, an audio-only session that keeps your screen private, a
+flash-and-beep test to line up sound and picture, and a borderless webcam corner, built on
+casting your Omarchy desktop to a Roku or any TV that accepts Miracast from a PC. No extra app
+window and no screen picker.
 
 <p align="center"><img src="preview.png" alt="The OmaRoku panel: cast mode, the TVs found on the network, sound and camera options" width="600"></p>
 
