@@ -240,7 +240,7 @@
     var offset = this.offset;
     var sheen = o.sheen && !factor && !reduceMQ.matches ? o.sheen : null, band = 0, bw = 0;
     if (sheen) {
-      // band centre travels from just off the left edge to just off the right, then rests
+      // band center travels from just off the left edge to just off the right, then rests
       var per = sheen.period || 6000; bw = sheen.width || 0.12;
       band = ((now % per) / per) * (1 + 6 * bw) - 3 * bw;
     }

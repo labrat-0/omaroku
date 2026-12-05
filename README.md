@@ -264,7 +264,7 @@ volume row only when one answers.
 
 The panel's dot backdrop is `shaders/aurora.frag`, compiled to `shaders/aurora.frag.qsb` with Qt's
 `qsb` 6.12.1. How it is built, how to verify it (`tools/check-shader.sh`) and its origin and
-licence are in [`shaders/BUILD.md`](shaders/BUILD.md).
+license are in [`shaders/BUILD.md`](shaders/BUILD.md).
 
 ## License
 

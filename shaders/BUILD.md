@@ -13,9 +13,9 @@
 - Check: `tools/check-shader.sh` rebuilds it into a temporary file and compares it byte for byte
   with the committed one. With qsb 6.12.1 the rebuild is identical.
 
-## Origin and licence
+## Origin and license
 
 The shader is an original port, by the plugin's author, of the dot-field background of
 [mickdonahue.io](https://mickdonahue.io), the author's own site (`js/fx.js`, also the author's
 work). No third-party code or assets are included. It is released with the rest of this
-repository under the MIT licence in `LICENSE`.
+repository under the MIT license in `LICENSE`.

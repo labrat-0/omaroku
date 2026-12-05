@@ -22,11 +22,11 @@ ShaderEffect {
   // for the site's rolling waves (time then has to advance).
   property real sway: 0
   property real waves: 0
-  // Bloom: once the pointer rests over the panel, nearby dots light up in colour.
+  // Bloom: once the pointer rests over the panel, nearby dots light up in color.
   property real heat: 0
   Behavior on heat { NumberAnimation { duration: field.heat < 0.5 ? 900 : 300; easing.type: Easing.OutCubic } }
     // While the Dot Matrice theme is active its wallpaper shares the chosen
-  // dot colour here, so panels match the desktop; otherwise near-white.
+  // dot color here, so panels match the desktop; otherwise near-white.
   readonly property color defaultTint: Qt.hsla(0, 0, Math.max(0.85, Commons.Color.foreground.hslLightness), 1)
   readonly property string sharedTint: String(sharedColor.text()).trim()
   property color tint: /^#[0-9a-fA-F]{6}$/.test(sharedTint) ? sharedTint : defaultTint
