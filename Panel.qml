@@ -17,12 +17,6 @@ Panel {
   readonly property string helper: String(Qt.resolvedUrl("bin/omaroku")).replace(/^file:\/\//, "")
   // Polled for status: one small Python process, no shell in between.
   readonly property string stateTool: String(Qt.resolvedUrl("bin/state.py")).replace(/^file:\/\//, "")
-  readonly property string ratTool: String(Qt.resolvedUrl("bin/rattube.py")).replace(/^file:\/\//, "")
-  property string ratPackageVersion: ""
-  property var ratTvVersions: ({})
-  property bool ratChecking: false
-  property string ratCheckedAt: ""
-  Translations { id: ratStrings; directory: Qt.resolvedUrl("i18n") }
 
   readonly property int refreshIntervalSec: Math.max(2, Number(setting("refreshIntervalSec", 5)))
 
@@ -90,24 +84,6 @@ Panel {
   // Each entry drives one row in the panel and one stop on the keyboard cursor.
   readonly property var actions: {
     var out = []
-    out.push({ section: "RAT-TUBE", key: "rat-check", glyph: "󰑐",
-               title: ratStrings.t(root.ratChecking ? "rat.checking" : "rat.check"),
-               subtitle: root.ratPackageVersion !== "" ? ratStrings.t("rat.package").arg(root.ratPackageVersion) : ratStrings.t("rat.noPackage") })
-    for (var target of ["graceland", "kickmistie"]) {
-      var name = target === "graceland" ? "Graceland" : "KickMistie"
-      var address = target === "graceland" ? "10.10.10.97" : "10.10.10.98"
-      var record = root.ratTvVersions[target]
-      var status = ratStrings.t("rat.notChecked")
-      if (record) {
-        if (record.version) status = ratStrings.t("rat.seen").arg(record.version).arg(root.ratCheckedAt)
-        else status = ratStrings.t("rat.error." + record.error)
-      }
-      out.push({ section: "RAT-TUBE", key: "rat-update-" + target, glyph: "󰇚",
-                 title: ratStrings.t("rat.update").arg(name),
-                 subtitle: ratStrings.t("rat.target").arg(status).arg(address) })
-    }
-    out.push({ section: "RAT-TUBE", key: "rat-update-both", glyph: "󰇚",
-               title: ratStrings.t("rat.both"), subtitle: ratStrings.t("rat.privatePrompt") })
     if (alive) {
       out.push({ section: "CAST", key: "stop", glyph: "󰅖", danger: true,
                  title: connecting ? "Cancel" : "Disconnect",
@@ -212,13 +188,6 @@ Panel {
   }
 
   function activate(key, action) {
-    if (key === "rat-check") { checkRatTube(true); return }
-    if (key === "rat-update-graceland" || key === "rat-update-kickmistie" || key === "rat-update-both") {
-      var target = key.slice("rat-update-".length)
-      Quickshell.execDetached(["python3", root.ratTool, "update", target])
-      root.close()
-      return
-    }
     if (key === "cast" && action) castTo(action.sink)
     else if (key === "retry") castTo({ id: "miracast:" + castTarget, name: castName })
     else if (key === "mode") castMode = modeNext[castMode] || "mirror"
@@ -293,7 +262,6 @@ Panel {
     buttonIndex = -1
     actionStatus = ""
     refresh()
-    checkRatTube(false) // Local package only. TV queries require the explicit Check action.
     if (!alive) discover()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
@@ -348,38 +316,6 @@ Panel {
     onExited: function(exitCode) {
       root.discovering = false
       try { root.sinks = JSON.parse(String(discoverOut.text || "[]").trim()) } catch (e) {}
-    }
-  }
-
-  function checkRatTube(network) {
-    if (ratCheckProc.running) return
-    root.ratChecking = network
-    ratCheckProc.command = ["python3", root.ratTool, "versions"].concat(network ? ["--check"] : [])
-    ratCheckProc.running = true
-  }
-
-  Process {
-    id: ratCheckProc
-    stdout: StdioCollector { id: ratCheckOut; waitForEnd: true }
-    onExited: function(exitCode) {
-      root.ratChecking = false
-      try {
-        var raw = String(ratCheckOut.text || "")
-        if (raw.length > 65536) return
-        var result = JSON.parse(raw)
-        root.ratPackageVersion = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(String(result.packageVersion || "")) ? result.packageVersion : ""
-        if (Array.isArray(result.devices) && result.devices.length > 0 && result.devices.length <= 2) {
-          var checked = ({})
-          for (var device of result.devices) {
-            if (device.target !== "graceland" && device.target !== "kickmistie") continue
-            var version = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(String(device.version || "")) ? device.version : ""
-            var error = ["wrong_device", "not_installed", "invalid_version", "unreachable"].indexOf(device.error) >= 0 ? device.error : "unreachable"
-            checked[device.target] = {version: version, error: error}
-          }
-          root.ratTvVersions = checked
-          root.ratCheckedAt = /^\d{2}:\d{2}$/.test(String(result.checkedAt || "")) ? result.checkedAt : ""
-        }
-      } catch (e) { root.actionStatus = ratStrings.t("rat.checkFailed") }
     }
   }
 
