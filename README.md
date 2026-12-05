@@ -211,7 +211,8 @@ does not power down between sounds.
   screen-copy path is capped there, and the virtual display cannot be captured
   directly. An HDMI dummy plug gives extend a real display to capture.
 - Mirror mode shows the camera overlay on the laptop too, since the TV shows
-  exactly the laptop screen.
+  exactly the laptop screen. The overlay is a bare picture: no border, title bar,
+  shadow or rounded corners.
 
 ## Layout
 
@@ -256,6 +257,12 @@ is a new file, not a change to the panel or the helper.
 
 The helper tries each remote's `probe` when a cast starts and shows the
 volume row only when one answers.
+
+## Shader
+
+The panel's dot backdrop is `shaders/aurora.frag`, compiled to `shaders/aurora.frag.qsb` with Qt's
+`qsb` 6.12.1. How it is built, how to verify it (`tools/check-shader.sh`) and its origin and
+licence are in [`shaders/BUILD.md`](shaders/BUILD.md).
 
 ## License
 

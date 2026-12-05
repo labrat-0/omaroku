@@ -1,6 +1,7 @@
 #version 440
 
-// Dot field: the background of mickdonahue.io (js/fx.js, the dots-gl grid),
+// Dot field: the background of mickdonahue.io, the author's own site (js/fx.js,
+// the dots-gl grid; same author, MIT like this repository),
 // ported to a fragment shader for Omarchy panels. A regular grid of soft
 // monochrome dots, 7 px apart (in logical px), very dim, with three slow waves
 // crossing it from different directions: where they meet the dots brighten,

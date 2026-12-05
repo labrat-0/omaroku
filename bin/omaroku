@@ -157,12 +157,18 @@ camera_on() { [ "$(pref camera off)" = on ]; }
 # user's config. They are named, so applying them again replaces them, and a
 # config reload simply drops them until the camera is next opened.
 camera_rules() {
-  local lua="" corner x ext monitor
+  # A clean picture, not a window: no border, title bar (hyprbars, only when
+  # that plugin is loaded, so the rule still applies without it), shadow,
+  # blur or rounded corners.
+  local lua="local bars = hl.plugin and hl.plugin.hyprbars
+" corner x ext monitor
   for corner in br bl; do
     [ "$corner" = br ] && x='(monitor_w-window_w-24)' || x='24'
     for ext in "" "-ext"; do
       [ -n "$ext" ] && monitor=", monitor = \"$OUTPUT\"" || monitor=""
-      lua+="hl.window_rule({ name = \"omaroku-cam-$corner$ext\", match = { class = \"^omaroku-cam-$corner$ext\$\" }, float = true, pin = true, no_focus = true, keep_aspect_ratio = true, border_size = 0, opacity = \"1 1\", size = { \"(monitor_w*0.22)\", \"(monitor_w*0.22*9/16)\" }, move = { \"$x\", \"(monitor_h-window_h-24)\" }$monitor })
+      lua+="do local r = { name = \"omaroku-cam-$corner$ext\", match = { class = \"^omaroku-cam-$corner$ext\$\" }, float = true, pin = true, no_focus = true, keep_aspect_ratio = true, border_size = 0, decorate = false, no_shadow = true, no_blur = true, rounding = 0, opacity = \"1 1\", size = { \"(monitor_w*0.22)\", \"(monitor_w*0.22*9/16)\" }, move = { \"$x\", \"(monitor_h-window_h-24)\" }$monitor }
+if bars then r[\"hyprbars:no_bar\"] = true end
+hl.window_rule(r) end
 "
     done
   done
